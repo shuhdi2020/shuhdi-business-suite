@@ -1,0 +1,383 @@
+# -*- coding: utf-8 -*-
+"""شاشة التقارير — تقرير واحد بتبويبات/قائمة مع فترة وتصفية وطباعة وتصدير CSV."""
+import csv
+
+try:
+    from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+                                   QDateEdit, QLineEdit, QPushButton, QTableWidget,
+                                   QTableWidgetItem, QMessageBox, QFileDialog)
+    from PySide6.QtCore import Qt, QDate
+    QT_AVAILABLE = True
+except ImportError:
+    QT_AVAILABLE = False
+
+    class _QtMissing:
+        def __init__(self, *a, **k):
+            raise RuntimeError("هذه الشاشة تتطلب PySide6 وهي غير مثبتة في هذه البيئة")
+    QWidget = _QtMissing
+    QDialog = _QtMissing
+
+try:
+    from .theme import has_perm
+except ImportError:
+    def has_perm(user, perm):
+        """بديل محلي: المدير لديه كل الصلاحيات، وغيره حسب قائمة permissions في قاموس المستخدم."""
+        if not user:
+            return False
+        if user.get("role") == "admin":
+            return True
+        perms = user.get("permissions") or []
+        if "*" in perms:
+            return True
+        if perm in perms:
+            return True
+        return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+try:
+    from ..config import COLORS, BASE_CURRENCY
+    from ..database import init_db, get_setting
+    from ..services import profit
+    from ..models.accounting import trial_balance
+    from .printing import table_html, print_html
+except ImportError:
+    from app.config import COLORS, BASE_CURRENCY
+    from app.database import init_db, get_setting
+    from app.services import profit
+    from app.models.accounting import trial_balance
+    from app.ui.printing import table_html, print_html
+
+
+def _fmt(value, currency=BASE_CURRENCY):
+    try:
+        return f"{float(value or 0):,.2f}"
+    except (TypeError, ValueError):
+        return "" if value is None else str(value)
+
+
+class ReportsWidget(QWidget):
+    """شاشة تقارير واحدة: اختيار التقرير + فترة + تصفية نصية + طباعة + CSV."""
+
+    REPORTS = [
+        ("sales", "تقرير المبيعات", "reports.sales"),
+        ("purchases", "تقرير المشتريات", "reports.purchases"),
+        ("profit", "الأرباح والخسائر", "reports.profit"),
+        ("stock_moves", "حركة المخزون", "reports.inventory"),
+        ("counts", "تقارير الجرد", "reports.inventory"),
+        ("best_sellers", "الأصناف الأكثر مبيعاً", "reports.sales"),
+        ("slow_moving", "الأصناف الراكدة", "reports.inventory"),
+        ("customer_debts", "ديون العملاء", "reports.parties"),
+        ("supplier_dues", "مستحقات الموردين", "reports.parties"),
+        ("expenses_revenues", "المصروفات والإيرادات", "reports.accounting"),
+        ("cash_moves", "حركة الصندوق", "reports.cash"),
+        ("trial_balance", "ميزان المراجعة", "reports.accounting"),
+        ("income", "قائمة الدخل", "reports.accounting"),
+        ("balance_sheet", "الميزانية العمومية (مبسطة)", "reports.accounting"),
+    ]
+
+    def __init__(self, con=None, parent=None):
+        if not QT_AVAILABLE:
+            raise RuntimeError("شاشة التقارير تتطلب PySide6")
+        super().__init__(parent)
+        self.con = con or init_db()
+        self.user = None
+        self._headers = []
+        self._rows = []
+        self._totals = {}
+        self._build_ui()
+        self.refresh()
+
+    # ---------- بناء الواجهة ----------
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        title = QLabel("التقارير")
+        title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
+        layout.addWidget(title)
+
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("التقرير:"))
+        self.report_combo = QComboBox()
+        for _key, label, _perm in self.REPORTS:
+            self.report_combo.addItem(label)
+        controls.addWidget(self.report_combo)
+        controls.addWidget(QLabel("من:"))
+        self.date_from = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day()))
+        self.date_from.setCalendarPopup(True)
+        self.date_from.setDisplayFormat("yyyy-MM-dd")
+        controls.addWidget(self.date_from)
+        controls.addWidget(QLabel("إلى:"))
+        self.date_to = QDateEdit(QDate.currentDate())
+        self.date_to.setCalendarPopup(True)
+        self.date_to.setDisplayFormat("yyyy-MM-dd")
+        controls.addWidget(self.date_to)
+        controls.addWidget(QLabel("تصفية:"))
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText("ابحث في نتائج التقرير…")
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        controls.addWidget(self.filter_edit)
+        controls.addStretch()
+
+        self.run_btn = QPushButton("عرض التقرير")
+        self.run_btn.clicked.connect(self.refresh)
+        controls.addWidget(self.run_btn)
+        self.print_btn = QPushButton("طباعة")
+        self.print_btn.clicked.connect(self._on_print)
+        controls.addWidget(self.print_btn)
+        self.csv_btn = QPushButton("تصدير CSV")
+        self.csv_btn.clicked.connect(self._on_export_csv)
+        controls.addWidget(self.csv_btn)
+        layout.addLayout(controls)
+
+        self.summary_label = QLabel("")
+        self.summary_label.setStyleSheet(f"color:{COLORS['muted']};")
+        layout.addWidget(self.summary_label)
+        self.table = QTableWidget()
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.table)
+
+    # ---------- واجهة عامة ----------
+    def set_user(self, user):
+        self.user = dict(user) if user else None
+        if self.user:
+            row = self.con.execute(
+                "SELECT permissions FROM roles WHERE name=?", (self.user.get("role"),)).fetchone()
+            if row:
+                import json
+                self.user["permissions"] = json.loads(row["permissions"])
+        self.refresh()
+
+    def refresh(self):
+        if not hasattr(self, "report_combo"):
+            return
+        key, _label, perm = self.REPORTS[self.report_combo.currentIndex()]
+        if self.user and not has_perm(self.user, perm):
+            QMessageBox.warning(self, "صلاحية", "ليس لديك صلاحية عرض هذا التقرير.")
+            self.table.setRowCount(0)
+            self.summary_label.setText("")
+            return
+        start = self.date_from.date().toString("yyyy-MM-dd")
+        end = self.date_to.date().toString("yyyy-MM-dd")
+        if start > end:
+            QMessageBox.warning(self, "الفترة", "تاريخ البداية بعد تاريخ النهاية.")
+            return
+        try:
+            headers, rows, totals = self._run_report(key, start, end)
+        except Exception as exc:  # noqa: BLE001 — عرض الخطأ للمستخدم بالعربية
+            QMessageBox.critical(self, "خطأ", f"تعذّر توليد التقرير: {exc}")
+            return
+        self._headers, self._rows, self._totals = headers, rows, totals
+        self._fill_table(rows)
+        self.summary_label.setText(" | ".join(f"{k}: {v}" for k, v in totals.items()))
+
+    # ---------- توليد التقارير ----------
+    def _run_report(self, key, start, end):
+        con = self.con
+        q = lambda sql, p=(): con.execute(sql, p).fetchall()
+        if key == "sales":
+            rows = q("""SELECT i.number, i.date, COALESCE(c.name,'—'), i.subtotal, i.discount,
+                        i.total, i.paid, i.remaining, i.payment_type
+                        FROM sales_invoices i LEFT JOIN customers c ON c.id=i.customer_id
+                        WHERE i.date BETWEEN ? AND ? AND i.status='posted' ORDER BY i.date, i.id""",
+                     (start, end))
+            total = sum(r["total"] for r in rows)
+            return (["رقم الفاتورة", "التاريخ", "العميل", "المجموع الفرعي", "الخصم",
+                     "الإجمالي", "المدفوع", "المتبقي", "الدفع"],
+                    [[r[0], r[1], r[2], _fmt(r[3]), _fmt(r[4]), _fmt(r[5]), _fmt(r[6]), _fmt(r[7]), r[8]]
+                     for r in rows],
+                    {"عدد الفواتير": len(rows), "إجمالي المبيعات": _fmt(total) + " " + BASE_CURRENCY})
+        if key == "purchases":
+            rows = q("""SELECT i.number, i.date, COALESCE(s.name,'—'), i.subtotal, i.discount,
+                        i.expenses, i.total, i.paid, i.remaining
+                        FROM purchase_invoices i LEFT JOIN suppliers s ON s.id=i.supplier_id
+                        WHERE i.date BETWEEN ? AND ? AND i.status='posted' ORDER BY i.date, i.id""",
+                     (start, end))
+            total = sum(r["total"] for r in rows)
+            return (["رقم الفاتورة", "التاريخ", "المورد", "المجموع الفرعي", "الخصم",
+                     "مصروفات", "الإجمالي", "المدفوع", "المتبقي"],
+                    [[r[0], r[1], r[2], _fmt(r[3]), _fmt(r[4]), _fmt(r[5]), _fmt(r[6]), _fmt(r[7]), _fmt(r[8])]
+                     for r in rows],
+                    {"عدد الفواتير": len(rows), "إجمالي المشتريات": _fmt(total) + " " + BASE_CURRENCY})
+        if key == "profit":
+            d = profit(con, start, end)
+            rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", d["cogs"]),
+                    ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", d["expenses"]),
+                    ("صافي الربح", d["net_profit"])]
+            return (["البند", "المبلغ (SDG)"],
+                    [[k, _fmt(v)] for k, v in rows],
+                    {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
+        if key == "stock_moves":
+            rows = q("""SELECT m.created_at, p.name, m.qty_change, m.cost, m.ref_type, m.ref_id
+                        FROM stock_movements m JOIN products p ON p.id=m.product_id
+                        WHERE substr(m.created_at,1,10) BETWEEN ? AND ? ORDER BY m.created_at""",
+                     (start, end))
+            return (["التاريخ", "الصنف", "التغير", "التكلفة", "نوع المرجع", "رقم المرجع"],
+                    [[r[0], r[1], r[2], _fmt(r[3]), r[4] or "", r[5] or ""] for r in rows],
+                    {"عدد الحركات": len(rows)})
+        if key == "counts":
+            rows = q("""SELECT c.number, c.kind, c.start_date, c.end_date, c.status,
+                        COUNT(l.id), COALESCE(SUM(l.diff),0), COALESCE(SUM(l.diff_value),0)
+                        FROM inventory_counts c LEFT JOIN inventory_count_lines l ON l.count_id=c.id
+                        GROUP BY c.id ORDER BY c.id DESC""")
+            return (["رقم الجرد", "النوع", "البداية", "النهاية", "الحالة",
+                     "عدد الأصناف", "إجمالي الفرق", "قيمة الفرق"],
+                    [[r[0], r[1], r[2] or "", r[3] or "", r[4], r[5], r[6], _fmt(r[7])] for r in rows],
+                    {"عدد عمليات الجرد": len(rows)})
+        if key == "best_sellers":
+            rows = q("""SELECT l.name, SUM(l.qty), SUM(l.total)
+                        FROM sales_lines l JOIN sales_invoices i ON i.id=l.invoice_id
+                        WHERE i.date BETWEEN ? AND ? AND i.status='posted'
+                        GROUP BY l.product_id, l.name ORDER BY SUM(l.qty) DESC""", (start, end))
+            return (["الصنف", "الكمية المباعة", "قيمة المبيعات"],
+                    [[r[0], r[1], _fmt(r[2])] for r in rows], {"عدد الأصناف": len(rows)})
+        if key == "slow_moving":
+            rows = q("""SELECT p.name, p.qty, p.avg_cost
+                        FROM products p WHERE p.active=1 AND p.qty > 0 AND NOT EXISTS (
+                          SELECT 1 FROM sales_lines l JOIN sales_invoices i ON i.id=l.invoice_id
+                          WHERE l.product_id=p.id AND i.date BETWEEN ? AND ? AND i.status='posted')
+                        ORDER BY p.qty DESC""", (start, end))
+            return (["الصنف", "الكمية الحالية", "متوسط التكلفة"],
+                    [[r[0], r[1], _fmt(r[2])] for r in rows],
+                    {"أصناف راكدة (لم تُبع في الفترة)": len(rows)})
+        if key == "customer_debts":
+            rows = q("""SELECT COALESCE(c.name,'بدون عميل'), SUM(i.remaining), COUNT(i.id)
+                        FROM sales_invoices i LEFT JOIN customers c ON c.id=i.customer_id
+                        WHERE i.status='posted' AND i.remaining > 0 GROUP BY i.customer_id ORDER BY 2 DESC""")
+            total = sum(r[1] for r in rows)
+            return (["العميل", "إجمالي الدين", "عدد الفواتير"],
+                    [[r[0], _fmt(r[1]), r[2]] for r in rows],
+                    {"إجمالي ديون العملاء": _fmt(total) + " " + BASE_CURRENCY})
+        if key == "supplier_dues":
+            rows = q("""SELECT COALESCE(s.name,'بدون مورد'), SUM(i.remaining), COUNT(i.id)
+                        FROM purchase_invoices i LEFT JOIN suppliers s ON s.id=i.supplier_id
+                        WHERE i.status='posted' AND i.remaining > 0 GROUP BY i.supplier_id ORDER BY 2 DESC""")
+            total = sum(r[1] for r in rows)
+            return (["المورد", "المستحق", "عدد الفواتير"],
+                    [[r[0], _fmt(r[1]), r[2]] for r in rows],
+                    {"إجمالي مستحقات الموردين": _fmt(total) + " " + BASE_CURRENCY})
+        if key == "expenses_revenues":
+            rows = q("""SELECT 'مصروف', title, amount, category, date FROM expenses WHERE date BETWEEN ? AND ?
+                        UNION ALL
+                        SELECT 'إيراد', title, amount, category, date FROM revenues WHERE date BETWEEN ? AND ?
+                        ORDER BY 5""", (start, end, start, end))
+            exp = sum(r[2] for r in rows if r[0] == "مصروف")
+            rev = sum(r[2] for r in rows if r[0] == "إيراد")
+            return (["النوع", "البيان", "المبلغ", "التصنيف", "التاريخ"],
+                    [[r[0], r[1], _fmt(r[2]), r[3] or "", r[4]] for r in rows],
+                    {"إجمالي المصروفات": _fmt(exp), "إجمالي الإيرادات": _fmt(rev),
+                     "الصافي": _fmt(rev - exp)})
+        if key == "cash_moves":
+            rows = q("""SELECT m.date, b.name, m.direction, m.kind, m.amount, m.note
+                        FROM cash_movements m JOIN cashboxes b ON b.id=m.cashbox_id
+                        WHERE substr(m.date,1,10) BETWEEN ? AND ? ORDER BY m.date""", (start, end))
+            inn = sum(r[4] for r in rows if r[2] == "in")
+            out = sum(r[4] for r in rows if r[2] == "out")
+            return (["التاريخ", "الصندوق", "الاتجاه", "النوع", "المبلغ", "ملاحظة"],
+                    [[r[0], r[1], "وارد" if r[2] == "in" else "صادر", r[3], _fmt(r[4]), r[5] or ""]
+                     for r in rows],
+                    {"وارد": _fmt(inn), "صادر": _fmt(out), "الصافي": _fmt(inn - out)})
+        if key == "trial_balance":
+            tb_rows, td, tc = trial_balance(con)
+            diff = round(td - tc, 2)
+            headers = ["رمز الحساب", "اسم الحساب", "النوع", "مدين", "دائن"]
+            data = [[r["code"], r["name"], r["type"], _fmt(r["debit"]), _fmt(r["credit"])]
+                    for r in tb_rows]
+            data.append(["", "الإجمالي", "", _fmt(td), _fmt(tc)])
+            return (headers, data,
+                    {"إجمالي المدين": _fmt(td), "إجمالي الدائن": _fmt(tc),
+                     "الحالة": "متوازن ✓" if diff == 0 else f"غير متوازن — الفرق {diff}"})
+        if key == "income":
+            d = profit(con, start, end)
+            rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", -d["cogs"]),
+                    ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", -d["expenses"]),
+                    ("صافي الربح", d["net_profit"])]
+            return (["البند", "المبلغ (SDG)"],
+                    [[k, _fmt(v)] for k, v in rows],
+                    {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
+        if key == "balance_sheet":
+            # ميزانية مبسطة على أساس واحد متسق: القيم الفعلية للأصول (مخزون فعلي + صندوق + عملاء)
+            # مقابل الخصوم وحقوق الملكية المستمدة من ميزان المراجعة، مع تسوية بندين حقيقيين:
+            # (1) مخزون افتتاحي أُدخل بكمية أولية دون قيد محاسبي مقابل رأس المال،
+            # (2) صافي ربح الفترة وفق القيود (يشمل تسويات الجرد) لا وفق services.profit وحده.
+            tb_rows, _td, _tc = trial_balance(con)
+            tb = {r["code"]: r for r in tb_rows}
+            tb_balance = lambda code: round(tb.get(code, {}).get("debit", 0) - tb.get(code, {}).get("credit", 0), 2)
+            stock = con.execute("SELECT COALESCE(SUM(qty*avg_cost),0) FROM products WHERE active=1").fetchone()[0]
+            cash = con.execute("SELECT COALESCE(SUM(balance),0) FROM cashboxes").fetchone()[0]
+            cust = con.execute("SELECT COALESCE(SUM(remaining),0) FROM sales_invoices WHERE status='posted'").fetchone()[0]
+            supp = con.execute("SELECT COALESCE(SUM(remaining),0) FROM purchase_invoices WHERE status='posted'").fetchone()[0]
+            tb_stock = tb_balance("1200")
+            unrecorded_opening = round(stock - tb_stock, 2)
+            capital = round(-tb_balance("3000") - tb_balance("3100"), 2)
+            net_income_tb = 0.0
+            for r in tb_rows:
+                if r["type"] == "revenue":
+                    net_income_tb += r["credit"] - r["debit"]
+                elif r["type"] == "expense":
+                    net_income_tb -= r["debit"] - r["credit"]
+            net_income_tb = round(net_income_tb, 2)
+            equity = round(capital + net_income_tb + unrecorded_opening, 2)
+            assets = round(stock + cash + cust, 2)
+            total_le = round(supp + equity, 2)
+            rows = [("المخزون (بالقيمة الفعلية)", stock, "الموردون (مستحق)", supp),
+                    ("الصندوق", cash, "رأس المال والأرباح المحتجزة", capital),
+                    ("العملاء (ديون)", cust, "صافي ربح الفترة (وفق القيود)", net_income_tb),
+                    ("", "", "مخزون افتتاحي غير مقيّد بقيد", unrecorded_opening),
+                    ("إجمالي الأصول", assets, "إجمالي الخصوم وحقوق الملكية", total_le)]
+            return (["الأصول", "المبلغ", "الخصوم وحقوق الملكية", "المبلغ"],
+                    [[a, _fmt(b) if b != "" else "", c, _fmt(e)] for a, b, c, e in rows],
+                    {"إجمالي الأصول": _fmt(assets),
+                     "إجمالي الخصوم وحقوق الملكية": _fmt(total_le),
+                     "الحالة": "متوازنة ✓" if assets == total_le
+                              else f"فرق {round(assets - total_le, 2)}"})
+        raise ValueError("تقرير غير معروف")
+
+    # ---------- عرض وتصدير وطباعة ----------
+    def _fill_table(self, rows):
+        self.table.setColumnCount(len(self._headers))
+        self.table.setHorizontalHeaderLabels(self._headers)
+        self.table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                self.table.setItem(i, j, QTableWidgetItem(str(value)))
+        self.table.resizeColumnsToContents()
+
+    def _apply_filter(self, text):
+        text = (text or "").strip()
+        for i in range(self.table.rowCount()):
+            visible = not text or any(
+                text in (self.table.item(i, j).text() if self.table.item(i, j) else "")
+                for j in range(self.table.columnCount()))
+            self.table.setRowHidden(i, not visible)
+
+    def _visible_rows(self):
+        rows = []
+        for i in range(self.table.rowCount()):
+            if not self.table.isRowHidden(i):
+                rows.append([self.table.item(i, j).text() if self.table.item(i, j) else ""
+                             for j in range(self.table.columnCount())])
+        return rows
+
+    def _on_print(self):
+        label = self.REPORTS[self.report_combo.currentIndex()][1]
+        period = f"{self.date_from.date().toString('yyyy-MM-dd')} إلى {self.date_to.date().toString('yyyy-MM-dd')}"
+        html_doc = table_html(label, self._headers, self._visible_rows(), period, self._totals)
+        try:
+            print_html(self, html_doc, printer_name=get_setting(self.con, "a4_printer", "") or None)
+        except RuntimeError as exc:
+            QMessageBox.warning(self, "الطباعة", str(exc))
+
+    def _on_export_csv(self):
+        if not self._headers:
+            QMessageBox.information(self, "تصدير", "لا توجد بيانات لتصديرها.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "حفظ التقرير CSV", "report.csv", "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(self._headers)
+                writer.writerows(self._visible_rows())
+            QMessageBox.information(self, "تصدير", f"تم حفظ التقرير في:\n{path}")
+        except OSError as exc:
+            QMessageBox.critical(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
