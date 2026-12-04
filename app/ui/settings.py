@@ -1,0 +1,346 @@
+# -*- coding: utf-8 -*-
+"""الإعدادات — اسم المحل، العملة الأساسية والعملات وأسعار الصرف، إعدادات الطابعة
+الحرارية و A4، نسخ احتياطي يدوي واستعادة، ونسخ تلقائي عند الإغلاق إن فُعّل.
+
+النسخ الاحتياطي يستخدم VACUUM INTO (نسخة متسقة دون إغلاق قاعدة البيانات)،
+ويُتحقق من سلامة النسخة عبر integrity_check قبل اعتمادها.
+"""
+import json
+import shutil
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+try:
+    from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+                                   QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
+                                   QMessageBox, QFileDialog, QCheckBox, QDoubleSpinBox,
+                                   QInputDialog)
+    from PySide6.QtCore import Qt
+    QT_AVAILABLE = True
+except ImportError:
+    QT_AVAILABLE = False
+
+    class _QtMissing:
+        def __init__(self, *a, **k):
+            raise RuntimeError("هذه الشاشة تتطلب PySide6 وهي غير مثبتة في هذه البيئة")
+    QWidget = _QtMissing
+    QDialog = _QtMissing
+
+try:
+    from .theme import has_perm
+except ImportError:
+    def has_perm(user, perm):
+        if not user:
+            return False
+        if user.get("role") == "admin":
+            return True
+        perms = user.get("permissions") or []
+        if "*" in perms or perm in perms:
+            return True
+        return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+try:
+    from ..config import COLORS, BASE_CURRENCY, db_path, backup_dir
+    from ..database import init_db, get_setting, set_setting
+    from .printing import available_printers
+except ImportError:
+    from app.config import COLORS, BASE_CURRENCY, db_path, backup_dir
+    from app.database import init_db, get_setting, set_setting
+    from app.ui.printing import available_printers
+
+
+# ---------- دوال نسخ احتياطي مستقلة عن الواجهة (يستدعيها main عند الإغلاق) ----------
+
+def check_integrity(db_file):
+    """فحص سلامة ملف قاعدة بيانات عبر sqlite3 integrity_check. تعيد True إن كانت سليمة."""
+    try:
+        c = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+        row = c.execute("PRAGMA integrity_check").fetchone()
+        c.close()
+        return row and row[0] == "ok"
+    except sqlite3.Error:
+        return False
+
+
+def do_backup(con, dest_path):
+    """نسخ احتياطي متسق عبر VACUUM INTO ثم فحص سلامة النسخة. تعيد مسار النسخة."""
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest.unlink()
+    con.execute("VACUUM INTO ?", (str(dest),))
+    if not check_integrity(dest):
+        raise ValueError("فشل فحص سلامة النسخة الاحتياطية")
+    return dest
+
+
+def auto_backup_if_enabled(con=None):
+    """إن كان النسخ التلقائي عند الإغلاق مفعّلاً في الإعدادات، ينسخ قاعدة البيانات
+    إلى مجلد النسخ باسم مؤرخ. تعيد مسار النسخة أو None. تُستدعى من main.py عند الإغلاق."""
+    con = con or init_db()
+    if get_setting(con, "auto_backup_on_close", "0") != "1":
+        return None
+    folder = Path(get_setting(con, "auto_backup_dir", "") or str(backup_dir()))
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest = folder / f"data_backup_{stamp}.db"
+    return do_backup(con, dest)
+
+
+class SettingsWidget(QWidget):
+    """شاشة الإعدادات."""
+
+    def __init__(self, con=None, parent=None):
+        if not QT_AVAILABLE:
+            raise RuntimeError("شاشة الإعدادات تتطلب PySide6")
+        super().__init__(parent)
+        self.con = con or init_db()
+        self.user = None
+        self._build_ui()
+        self.refresh()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        title = QLabel("الإعدادات")
+        title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
+        layout.addWidget(title)
+
+        # ---- عام ----
+        layout.addWidget(QLabel("البيانات العامة:"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("اسم المحل:"))
+        self.store_name = QLineEdit()
+        row.addWidget(self.store_name)
+        row.addWidget(QLabel("العملة الأساسية:"))
+        self.base_currency = QComboBox()
+        row.addWidget(self.base_currency)
+        self.save_general_btn = QPushButton("حفظ البيانات العامة")
+        self.save_general_btn.clicked.connect(self._on_save_general)
+        row.addWidget(self.save_general_btn)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addWidget(QLabel("عبارة أسفل الفاتورة (تذييل الإيصال):"))
+        self.receipt_footer = QLineEdit()
+        layout.addWidget(self.receipt_footer)
+
+        # ---- العملات وأسعار الصرف ----
+        layout.addWidget(QLabel("العملات وأسعار الصرف (يُحفظ سعر الصرف بتاريخه ويُسجَّل وقت كل معاملة):"))
+        cur_row = QHBoxLayout()
+        self.currencies_table = QTableWidget()
+        self.currencies_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.currencies_table.setColumnCount(3)
+        self.currencies_table.setHorizontalHeaderLabels(["الرمز", "الاسم", "آخر سعر صرف"])
+        cur_row.addWidget(self.currencies_table)
+        cur_btns = QVBoxLayout()
+        self.add_currency_btn = QPushButton("إضافة عملة")
+        self.add_currency_btn.clicked.connect(self._on_add_currency)
+        cur_btns.addWidget(self.add_currency_btn)
+        self.add_rate_btn = QPushButton("إضافة سعر صرف")
+        self.add_rate_btn.clicked.connect(self._on_add_rate)
+        cur_btns.addWidget(self.add_rate_btn)
+        cur_btns.addStretch()
+        cur_row.addLayout(cur_btns)
+        layout.addLayout(cur_row)
+
+        # ---- الطابعات ----
+        layout.addWidget(QLabel("الطابعات:"))
+        pr_row = QHBoxLayout()
+        pr_row.addWidget(QLabel("الطابعة الحرارية:"))
+        self.thermal_printer = QComboBox()
+        pr_row.addWidget(self.thermal_printer)
+        pr_row.addWidget(QLabel("طابعة A4:"))
+        self.a4_printer = QComboBox()
+        pr_row.addWidget(self.a4_printer)
+        self.save_printers_btn = QPushButton("حفظ إعدادات الطابعة")
+        self.save_printers_btn.clicked.connect(self._on_save_printers)
+        pr_row.addWidget(self.save_printers_btn)
+        pr_row.addStretch()
+        layout.addLayout(pr_row)
+
+        # ---- النسخ الاحتياطي ----
+        layout.addWidget(QLabel("النسخ الاحتياطي والاستعادة:"))
+        bk_row = QHBoxLayout()
+        self.auto_backup = QCheckBox("نسخ احتياطي تلقائي عند إغلاق البرنامج")
+        self.auto_backup.stateChanged.connect(self._on_toggle_auto_backup)
+        bk_row.addWidget(self.auto_backup)
+        self.backup_btn = QPushButton("نسخ احتياطي يدوي الآن")
+        self.backup_btn.clicked.connect(self._on_backup)
+        bk_row.addWidget(self.backup_btn)
+        self.restore_btn = QPushButton("استعادة نسخة احتياطية")
+        self.restore_btn.clicked.connect(self._on_restore)
+        bk_row.addWidget(self.restore_btn)
+        bk_row.addStretch()
+        layout.addLayout(bk_row)
+        self.backup_info = QLabel("")
+        self.backup_info.setStyleSheet(f"color:{COLORS['muted']};")
+        layout.addWidget(self.backup_info)
+        layout.addStretch()
+
+    def set_user(self, user):
+        self.user = dict(user) if user else None
+        if self.user:
+            row = self.con.execute(
+                "SELECT permissions FROM roles WHERE name=?", (self.user.get("role"),)).fetchone()
+            if row:
+                self.user["permissions"] = json.loads(row["permissions"])
+        self.refresh()
+
+    def _need_perm(self):
+        if self.user and not has_perm(self.user, "settings.manage"):
+            QMessageBox.warning(self, "صلاحية", "تعديل الإعدادات مقصور على المدير.")
+            return False
+        return True
+
+    def refresh(self):
+        self.store_name.setText(get_setting(self.con, "store_name", ""))
+        self.receipt_footer.setText(get_setting(self.con, "receipt_footer", ""))
+        currencies = self.con.execute("SELECT * FROM currencies ORDER BY is_base DESC, code").fetchall()
+        self.base_currency.clear()
+        for c in currencies:
+            self.base_currency.addItem(f"{c['code']} — {c['name']}", c["code"])
+        base = get_setting(self.con, "base_currency", BASE_CURRENCY)
+        idx = self.base_currency.findData(base)
+        if idx >= 0:
+            self.base_currency.setCurrentIndex(idx)
+        self.currencies_table.setRowCount(len(currencies))
+        for i, c in enumerate(currencies):
+            rate = self.con.execute(
+                "SELECT rate FROM exchange_rates WHERE currency=? ORDER BY date DESC, id DESC LIMIT 1",
+                (c["code"],)).fetchone()
+            for j, v in enumerate([c["code"], c["name"] or "",
+                                   str(rate["rate"]) if rate else ("1" if c["is_base"] else "—")]):
+                self.currencies_table.setItem(i, j, QTableWidgetItem(str(v)))
+        self.currencies_table.resizeColumnsToContents()
+        printers = [""] + available_printers()
+        for combo, key in ((self.thermal_printer, "thermal_printer"), (self.a4_printer, "a4_printer")):
+            combo.clear()
+            combo.addItems(printers)
+            saved = get_setting(self.con, key, "")
+            if saved in printers:
+                combo.setCurrentText(saved)
+        self.auto_backup.setChecked(get_setting(self.con, "auto_backup_on_close", "0") == "1")
+        self.backup_info.setText(
+            f"ملف قاعدة البيانات الحالي: {db_path()}\n"
+            f"مجلد النسخ التلقائي: {get_setting(self.con, 'auto_backup_dir', '') or backup_dir()}")
+
+    # ---------- حفظ ----------
+    def _on_save_general(self):
+        if not self._need_perm():
+            return
+        name = self.store_name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "بيانات ناقصة", "اسم المحل مطلوب.")
+            return
+        code = self.base_currency.currentData()
+        set_setting(self.con, "store_name", name)
+        set_setting(self.con, "base_currency", code)
+        set_setting(self.con, "receipt_footer", self.receipt_footer.text().strip())
+        self.con.execute("UPDATE currencies SET is_base=0")
+        self.con.execute("UPDATE currencies SET is_base=1 WHERE code=?", (code,))
+        self.con.commit()
+        QMessageBox.information(self, "الإعدادات", "تم حفظ البيانات العامة.")
+        self.refresh()
+
+    def _on_add_currency(self):
+        if not self._need_perm():
+            return
+        code, ok = QInputDialog.getText(self, "إضافة عملة", "رمز العملة (مثال: USD):")
+        if not ok or not code.strip():
+            return
+        code = code.strip().upper()
+        name, ok = QInputDialog.getText(self, "إضافة عملة", "اسم العملة:")
+        if not ok:
+            return
+        try:
+            self.con.execute("INSERT INTO currencies(code,name,is_base) VALUES(?,?,0)",
+                             (code, name.strip() or code))
+            self.con.commit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذّر إضافة العملة: {exc}")
+            return
+        self.refresh()
+
+    def _on_add_rate(self):
+        if not self._need_perm():
+            return
+        currencies = [r["code"] for r in self.con.execute(
+            "SELECT code FROM currencies WHERE is_base=0 ORDER BY code")]
+        if not currencies:
+            QMessageBox.information(self, "سعر الصرف", "لا توجد عملات غير أساسية — أضف عملة أولاً.")
+            return
+        code, ok = QInputDialog.getItem(self, "إضافة سعر صرف", "العملة:", currencies, 0, False)
+        if not ok or not code:
+            return
+        rate, ok = QInputDialog.getDouble(
+            self, "إضافة سعر صرف", f"سعر صرف {code} مقابل العملة الأساسية:", 1.0, 0.0001, 1e12, 4)
+        if not ok:
+            return
+        self.con.execute("INSERT INTO exchange_rates(currency,rate,date) VALUES(?,?,date('now'))",
+                         (code, rate))
+        self.con.commit()
+        QMessageBox.information(self, "سعر الصرف", f"تم حفظ سعر صرف {code} = {rate} بتاريخ اليوم.")
+        self.refresh()
+
+    def _on_save_printers(self):
+        if not self._need_perm():
+            return
+        set_setting(self.con, "thermal_printer", self.thermal_printer.currentText())
+        set_setting(self.con, "a4_printer", self.a4_printer.currentText())
+        QMessageBox.information(self, "الطابعات", "تم حفظ إعدادات الطابعة.")
+
+    def _on_toggle_auto_backup(self, state):
+        if not self._need_perm():
+            self.auto_backup.blockSignals(True)
+            self.auto_backup.setChecked(not state)
+            self.auto_backup.blockSignals(False)
+            return
+        set_setting(self.con, "auto_backup_on_close", "1" if state == Qt.Checked else "0")
+
+    # ---------- نسخ احتياطي واستعادة ----------
+    def _on_backup(self):
+        default = str(backup_dir() / f"data_backup_{datetime.now():%Y%m%d_%H%M%S}.db")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "حفظ نسخة احتياطية", default, "قاعدة بيانات (*.db)")
+        if not path:
+            return
+        try:
+            dest = do_backup(self.con, path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذّر إنشاء النسخة الاحتياطية: {exc}")
+            return
+        QMessageBox.information(
+            self, "نسخة احتياطية",
+            f"تم إنشاء النسخة الاحتياطية وفحص سلامتها بنجاح:\n{dest}\n"
+            "احفظها خارج مجلد البرنامج وفي مكان آمن.")
+
+    def _on_restore(self):
+        if not self._need_perm():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "اختر نسخة احتياطية للاستعادة", "", "قاعدة بيانات (*.db)")
+        if not path:
+            return
+        if not check_integrity(path):
+            QMessageBox.critical(self, "استعادة", "ملف النسخة تالف أو ليس قاعدة بيانات صالحة — أُلغيت الاستعادة.")
+            return
+        if QMessageBox.question(
+                self, "استعادة",
+                "سيتم استبدال قاعدة البيانات الحالية بنسخة الاستعادة.\n"
+                "تأكد من وجود نسخة احتياطية من البيانات الحالية أولاً.\nمتابعة؟",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            current = db_path()
+            self.con.close()
+            shutil.copy2(path, current)
+            if not check_integrity(current):
+                raise ValueError("فشل فحص سلامة قاعدة البيانات بعد الاستعادة")
+            self.con = init_db()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذّرت الاستعادة: {exc}")
+            self.con = init_db()
+            return
+        QMessageBox.information(
+            self, "استعادة", "تمت الاستعادة بنجاح. يُنصح بإعادة تشغيل البرنامج للتأكد من تحميل كل الشاشات للبيانات الجديدة.")
+        self.refresh()
