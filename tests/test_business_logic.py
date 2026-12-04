@@ -1,0 +1,366 @@
+# -*- coding: utf-8 -*-
+"""اختبارات منطق الأعمال — SHUHDI BUSINESS SUITE.
+
+تشغيل:
+    python3 -m pytest tests/ -v          (إن توفّر pytest)
+    python3 -m unittest tests.test_business_logic -v
+    python3 tests/test_business_logic.py
+
+- تُستخدم مكتبة unittest القياسية فقط، فلا حاجة لأي اعتماد خارجي.
+- كل اختبار ينشئ قاعدة بيانات SQLite نظيفة خاصة به في الذاكرة عبر
+  init_db(':memory:')، فلا يشارك اختبارٌ بياناتِ اختبارٍ آخر.
+- لا يستورد هذا الملف PySide6 إطلاقاً: منطق الأعمال مستقل عن الواجهة.
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.database import init_db
+from app import services as s
+from app.models.accounting import post_journal, reverse_journal, trial_balance
+
+START = "2000-01-01"
+END = "2100-01-01"
+
+
+class BusinessLogicTestCase(unittest.TestCase):
+    """قاعدة مشتركة: قاعدة نظيفة + عميل ومورّد + صندوق رئيسي (id=1)."""
+
+    def setUp(self):
+        self.con = init_db(":memory:")
+        self.con.execute("INSERT INTO customers(name, phone) VALUES('عميل تجريبي', '0900000001')")
+        self.customer_id = self.con.execute("SELECT id FROM customers").fetchone()[0]
+        self.con.execute("INSERT INTO suppliers(name, phone) VALUES('مورد تجريبي', '0900000002')")
+        self.supplier_id = self.con.execute("SELECT id FROM suppliers").fetchone()[0]
+        self.con.commit()
+
+    def tearDown(self):
+        self.con.close()
+
+    # -- مساعدات (تجهيز بيانات الاختبار فقط، وليست منطق أعمال) --
+    def _fund_cashbox(self, amount):
+        """تمويل الصندوق مباشرةً بـ SQL كتجهيز للاختبار (وليس عبر منطق الأعمال)."""
+        self.con.execute("UPDATE cashboxes SET balance=? WHERE id=1", (amount,))
+        self.con.commit()
+
+    def _cashbox_balance(self):
+        return self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
+
+    def _product(self, name="صنف أ", purchase_price=100, sale_price=150, qty=0, reorder_level=0):
+        return s.create_product(self.con, name, purchase_price=purchase_price,
+                                sale_price=sale_price, qty=qty, reorder_level=reorder_level)
+
+    def _stocked_product(self, qty=10, purchase_price=100, sale_price=150):
+        """صنف لديه مخزون، عبر فاتورة شراء آجلة (paid=0)."""
+        pid = self._product(purchase_price=purchase_price, sale_price=sale_price)
+        s.create_purchase(self.con, self.supplier_id, [(pid, qty, purchase_price)], paid=0)
+        return pid
+
+    def _qty(self, pid):
+        return self.con.execute("SELECT qty FROM products WHERE id=?", (pid,)).fetchone()[0]
+
+    def _avg_cost(self, pid):
+        return self.con.execute("SELECT avg_cost FROM products WHERE id=?", (pid,)).fetchone()[0]
+
+    # -- 1. إنشاء صنف وبيعه --
+    def test_create_product_initial_values(self):
+        pid = self._product("سكر 1كغ", purchase_price=80, sale_price=120, qty=5)
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(row["name"], "سكر 1كغ")
+        self.assertEqual(row["qty"], 5)
+        self.assertEqual(row["purchase_price"], 80)
+        self.assertEqual(row["sale_price"], 120)
+        # متوسط التكلفة الافتتاحي = سعر الشراء
+        self.assertEqual(row["avg_cost"], 80)
+
+    def test_create_product_and_credit_sale_reduces_stock(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        inv_id, number, total, cogs = s.create_sale(
+            self.con, self.customer_id, [(pid, 4, 150)], paid=0)
+        self.assertTrue(number.startswith("SAL-"))
+        self.assertEqual(total, 600)
+        self.assertEqual(cogs, 400)  # 4 × متوسط التكلفة 100
+        self.assertEqual(self._qty(pid), 6)
+        inv = self.con.execute("SELECT * FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()
+        self.assertEqual(inv["paid"], 0)
+        self.assertEqual(inv["remaining"], 600)
+        line = self.con.execute("SELECT * FROM sales_lines WHERE invoice_id=?", (inv_id,)).fetchone()
+        self.assertEqual(line["cost"], 100)  # تكلفة السطر مخزّنة وقت البيع ولا تتغير لاحقاً
+
+    def test_cash_sale_increases_cashbox(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        inv_id, number, total, cogs = s.create_sale(
+            self.con, self.customer_id, [(pid, 2, 150)], paid=300)
+        self.assertEqual(total, 300)
+        self.assertEqual(self._cashbox_balance(), 300)
+        inv = self.con.execute("SELECT * FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()
+        self.assertEqual(inv["paid"], 300)
+        self.assertEqual(inv["remaining"], 0)
+        self.assertEqual(self._qty(pid), 8)
+
+    # -- 2. فاتورة شراء وتحديث المخزون والمتوسط المرجح --
+    def test_purchase_updates_stock_and_weighted_average(self):
+        pid = self._product(purchase_price=100, sale_price=150)
+        s.create_purchase(self.con, self.supplier_id, [(pid, 10, 100)], paid=0)
+        self.assertEqual(self._qty(pid), 10)
+        self.assertEqual(self._avg_cost(pid), 100)
+        s.create_purchase(self.con, self.supplier_id, [(pid, 10, 200)], paid=0)
+        self.assertEqual(self._qty(pid), 20)
+        # المتوسط المرجح: (10×100 + 10×200) / 20 = 150
+        self.assertEqual(self._avg_cost(pid), 150)
+
+    def test_purchase_with_cash_payment_reduces_cashbox_and_supplier_due(self):
+        self._fund_cashbox(10000)
+        pid = self._product(purchase_price=100, sale_price=150)
+        inv_id, number, total = s.create_purchase(
+            self.con, self.supplier_id, [(pid, 10, 100)], paid=400)
+        self.assertEqual(total, 1000)
+        self.assertEqual(self._cashbox_balance(), 9600)
+        inv = self.con.execute("SELECT * FROM purchase_invoices WHERE id=?", (inv_id,)).fetchone()
+        self.assertEqual(inv["paid"], 400)
+        self.assertEqual(inv["remaining"], 600)  # الباقي مستحق للمورد
+        self.assertEqual(self._qty(pid), 10)
+
+    # -- 3. مرتجع بيع ومرتجع شراء --
+    def test_sale_return_restores_stock_and_refunds_cash(self):
+        self._fund_cashbox(10000)
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        sale_id, _, _, _ = s.create_sale(self.con, self.customer_id, [(pid, 2, 150)], paid=300)
+        self.assertEqual(self._cashbox_balance(), 10300)
+        self.assertEqual(self._qty(pid), 8)
+        rid, number, amount = s.record_return(
+            self.con, "sale", sale_id, pid, 1, reason="تالف", user_id=1)
+        self.assertEqual(amount, 150)  # الكمية × سعر البيع
+        self.assertEqual(self._qty(pid), 9)  # الكمية تعود للمخزون
+        self.assertEqual(self._cashbox_balance(), 10150)  # استرداد نقدي للعميل
+        row = self.con.execute("SELECT * FROM returns WHERE id=?", (rid,)).fetchone()
+        self.assertEqual(row["kind"], "sale")
+
+    def test_purchase_return_reduces_stock(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        pur_id = self.con.execute("SELECT id FROM purchase_invoices").fetchone()[0]
+        rid, number, amount = s.record_return(
+            self.con, "purchase", pur_id, pid, 2, reason="معيب", user_id=1)
+        self.assertEqual(amount, 200)  # الكمية × سعر الشراء
+        self.assertEqual(self._qty(pid), 8)
+        row = self.con.execute("SELECT * FROM returns WHERE id=?", (rid,)).fetchone()
+        self.assertEqual(row["kind"], "purchase")
+
+    # -- 4. بيع آجل وتحصيل يقلّل المديونية --
+    def test_credit_sale_and_collection_reduces_customer_debt(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        inv_id, _, total, _ = s.create_sale(self.con, self.customer_id, [(pid, 4, 150)], paid=0)
+        self.assertEqual(total, 600)
+        self.assertEqual(
+            self.con.execute("SELECT remaining FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()[0],
+            600)
+        pid_pay = s.collect_payment(self.con, "customer", self.customer_id, 300, cashbox_id=1, user_id=1)
+        # التحصيل مسجَّل كدفعة
+        pay = self.con.execute("SELECT * FROM payments WHERE id=?", (pid_pay,)).fetchone()
+        self.assertEqual(pay["amount"], 300)
+        self.assertEqual(pay["direction"], "in")
+        # النقدية دخلت الصندوق
+        self.assertEqual(self._cashbox_balance(), 300)
+        # القيد خفّض حساب العميل (1100) دائناً بـ 300
+        cust_credit = self.con.execute(
+            """SELECT COALESCE(SUM(l.credit),0) FROM journal_lines l
+               JOIN chart_of_accounts a ON a.id=l.account_id
+               JOIN journal_entries e ON e.id=l.entry_id
+               WHERE a.code='1100' AND e.ref_type='payment'""").fetchone()[0]
+        self.assertEqual(cust_credit, 300)
+        # المديونية المتبقية على الفاتورة يجب أن تنقص من 600 إلى 300
+        self.assertEqual(
+            self.con.execute("SELECT remaining FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()[0],
+            300)
+
+    # -- 5. COGS والأرباح --
+    def test_cogs_and_profit(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        _, _, total, cogs = s.create_sale(self.con, self.customer_id, [(pid, 4, 150)], paid=0)
+        self.assertEqual(total, 600)
+        self.assertEqual(cogs, 400)
+        rep = s.profit(self.con, START, END)
+        self.assertEqual(rep["sales_today"], 600)
+        self.assertEqual(rep["cogs"], 400)
+        self.assertEqual(rep["gross_profit"], 200)  # 600 − 400
+        self.assertEqual(rep["net_profit"], 200)    # لا مصروفات في هذا الاختبار
+
+    # -- 6. تعدد عملات: سعر الصرف محفوظ وقت المعاملة --
+    def test_multi_currency_invoice_keeps_rate_at_transaction_time(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        pur_id, _, _ = s.create_purchase(
+            self.con, self.supplier_id, [(pid, 1, 10)], paid=0, currency="USD", exchange_rate=600)
+        sale_id, _, _, _ = s.create_sale(
+            self.con, self.customer_id, [(pid, 1, 20)], paid=0, currency="USD", exchange_rate=600)
+        pur = self.con.execute("SELECT * FROM purchase_invoices WHERE id=?", (pur_id,)).fetchone()
+        sale = self.con.execute("SELECT * FROM sales_invoices WHERE id=?", (sale_id,)).fetchone()
+        self.assertEqual(pur["currency"], "USD")
+        self.assertEqual(pur["exchange_rate"], 600)
+        self.assertEqual(sale["currency"], "USD")
+        self.assertEqual(sale["exchange_rate"], 600)
+        # تحديث سعر الصرف العام لاحقاً (600 ← 700) يجب ألا يغيّر الفواتير المحفوظة
+        self.con.execute("INSERT INTO exchange_rates(currency, rate) VALUES('USD', 700)")
+        self.con.commit()
+        pur = self.con.execute("SELECT * FROM purchase_invoices WHERE id=?", (pur_id,)).fetchone()
+        sale = self.con.execute("SELECT * FROM sales_invoices WHERE id=?", (sale_id,)).fetchone()
+        self.assertEqual(pur["exchange_rate"], 600)
+        self.assertEqual(sale["exchange_rate"], 600)
+        latest = self.con.execute(
+            "SELECT rate FROM exchange_rates WHERE currency='USD' ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(latest, 700)  # السعر الجديد محفوظ في جدول الأسعار فقط
+
+    # -- 7. الجرد: ربع سنوي / نصف سنوي / سنوي --
+    def test_quarterly_inventory_count_with_shortage(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        cid, number = s.create_inventory_count(self.con, "quarterly", [pid], user_id=1)
+        line = self.con.execute(
+            "SELECT * FROM inventory_count_lines WHERE count_id=?", (cid,)).fetchone()
+        self.assertEqual(line["book_qty"], 10)  # الكمية الدفترية مجمّدة وقت الإنشاء
+        self.assertEqual(
+            self.con.execute("SELECT status FROM inventory_counts WHERE id=?", (cid,)).fetchone()[0],
+            "draft")
+        s.approve_inventory_count(self.con, cid, {pid: 8}, approver_id=1)
+        self.assertEqual(self._qty(pid), 8)
+        line = self.con.execute(
+            "SELECT * FROM inventory_count_lines WHERE count_id=?", (cid,)).fetchone()
+        self.assertEqual(line["actual_qty"], 8)
+        self.assertEqual(line["diff"], -2)
+        self.assertEqual(line["diff_value"], -200)  # 2 × متوسط التكلفة 100
+        self.assertEqual(
+            self.con.execute("SELECT status FROM inventory_counts WHERE id=?", (cid,)).fetchone()[0],
+            "approved")
+
+    def test_semiannual_inventory_count_with_surplus(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        cid, number = s.create_inventory_count(self.con, "semiannual", [pid], user_id=1)
+        s.approve_inventory_count(self.con, cid, {pid: 12}, approver_id=1)
+        self.assertEqual(self._qty(pid), 12)
+        line = self.con.execute(
+            "SELECT * FROM inventory_count_lines WHERE count_id=?", (cid,)).fetchone()
+        self.assertEqual(line["diff"], 2)
+        self.assertEqual(line["diff_value"], 200)
+        # قيد الزيادة: مدين مخزون 1200 / دائن إيرادات أخرى 4100
+        je = self.con.execute(
+            "SELECT COUNT(*) FROM journal_entries WHERE ref_type='count' AND ref_id=?", (cid,)).fetchone()[0]
+        self.assertEqual(je, 1)
+
+    def test_annual_inventory_count_without_difference(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        cid, number = s.create_inventory_count(self.con, "annual", [pid], user_id=1)
+        s.approve_inventory_count(self.con, cid, {pid: 10}, approver_id=1)
+        self.assertEqual(self._qty(pid), 10)
+        line = self.con.execute(
+            "SELECT * FROM inventory_count_lines WHERE count_id=?", (cid,)).fetchone()
+        self.assertEqual(line["diff"], 0)
+        self.assertEqual(line["diff_value"], 0)
+        # بلا فرق فلا قيد تسوية
+        je = self.con.execute(
+            "SELECT COUNT(*) FROM journal_entries WHERE ref_type='count' AND ref_id=?", (cid,)).fetchone()[0]
+        self.assertEqual(je, 0)
+        self.assertEqual(
+            self.con.execute("SELECT status FROM inventory_counts WHERE id=?", (cid,)).fetchone()[0],
+            "approved")
+
+    # -- 8. توازن ميزان المراجعة --
+    def test_trial_balance_is_balanced(self):
+        pid = self._stocked_product(qty=20, purchase_price=100, sale_price=150)
+        s.create_purchase(self.con, self.supplier_id, [(pid, 10, 200)], paid=0)
+        s.create_sale(self.con, self.customer_id, [(pid, 5, 150)], paid=0)
+        s.record_return(self.con, "purchase", 1, pid, 1, reason="معيب", user_id=1)
+        cid, _ = s.create_inventory_count(self.con, "quarterly", [pid], user_id=1)
+        s.approve_inventory_count(self.con, cid, {pid: 24}, approver_id=1)
+        rows, total_debit, total_credit = trial_balance(self.con)
+        self.assertGreater(total_debit, 0)
+        self.assertEqual(total_debit, total_credit)
+
+    # -- 9. منع قيد غير متوازن --
+    def test_unbalanced_journal_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            post_journal(self.con, "قيد غير متوازن",
+                         [("1000", 100, 0), ("4000", 0, 50)], user_id=1)
+        # قيد صفري أيضاً مرفوض
+        with self.assertRaises(ValueError):
+            post_journal(self.con, "قيد صفري",
+                         [("1000", 0, 0), ("4000", 0, 0)], user_id=1)
+        # لا قيد حُفظ من المحاولتين المرفوضتين
+        n = self.con.execute("SELECT COUNT(*) FROM journal_entries").fetchone()[0]
+        self.assertEqual(n, 0)
+
+    # -- 10. منع البيع بكمية أكبر من المخزون --
+    def test_oversell_raises_value_error(self):
+        pid = self._stocked_product(qty=3, purchase_price=100, sale_price=150)
+        with self.assertRaises(ValueError):
+            s.create_sale(self.con, self.customer_id, [(pid, 5, 150)], paid=0)
+        self.assertEqual(self._qty(pid), 3)  # المخزون لم يتغير
+        with self.assertRaises(ValueError):
+            s.record_return(self.con, "purchase", 1, pid, 5, reason="معيب", user_id=1)
+        self.assertEqual(self._qty(pid), 3)
+
+    # -- 11. الصلاحيات: دور cashier لا يملك accounting.* --
+    def test_cashier_role_has_no_accounting_permission(self):
+        roles = {r["name"]: json.loads(r["permissions"])
+                 for r in self.con.execute("SELECT * FROM roles").fetchall()}
+        self.assertIn("cashier", roles)
+        cashier_perms = roles["cashier"]
+        self.assertNotIn("*", cashier_perms)
+        self.assertNotIn("accounting.*", cashier_perms)
+        self.assertFalse(any(p.startswith("accounting") for p in cashier_perms))
+        # المقارنة: المدير يملك كل شيء، والمحاسب يملك المحاسبة
+        self.assertIn("*", roles["admin"])
+        self.assertIn("accounting.*", roles["accountant"])
+        # مستخدم فعلي بدور cashier يُحفظ بدوره الصحيح
+        uid = s.create_user(self.con, "cashier1", "secret123", "أمين صندوق", "cashier")
+        user = self.con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        self.assertEqual(user["role"], "cashier")
+        self.assertTrue(s.check_pw("secret123", user["password_hash"]))
+        self.assertFalse(s.check_pw("wrong", user["password_hash"]))
+
+    # -- 12. إلغاء بقيد عكسي دون حذف القيد الأصلي --
+    def test_reverse_journal_keeps_original_and_balances(self):
+        eid, number = post_journal(
+            self.con, "قيد بيع تجريبي",
+            [("1000", 500, 0), ("4000", 0, 500)], user_id=1)
+        self.con.commit()
+        rev_id = reverse_journal(self.con, eid, user_id=1, reason="تصحيح خطأ")
+        # القيد الأصلي ما زال موجوداً لكن حالته reversed
+        orig = self.con.execute("SELECT * FROM journal_entries WHERE id=?", (eid,)).fetchone()
+        self.assertIsNotNone(orig)
+        self.assertEqual(orig["status"], "reversed")
+        self.assertEqual(orig["number"], number)
+        # القيد العكسي يعكس المدين/الدائن سطراً بسطر
+        rev_lines = self.con.execute(
+            """SELECT a.code, l.debit, l.credit FROM journal_lines l
+               JOIN chart_of_accounts a ON a.id=l.account_id
+               WHERE l.entry_id=? ORDER BY a.code""", (rev_id,)).fetchall()
+        self.assertEqual([(r["code"], r["debit"], r["credit"]) for r in rev_lines],
+                         [("1000", 0, 500), ("4000", 500, 0)])
+        # الميزان ما زال متوازناً بعد العكس
+        _, td, tc = trial_balance(self.con)
+        self.assertEqual(td, tc)
+        # توثيق العكس في سجل التدقيق
+        log = self.con.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action='reverse_journal' AND entity_id=?",
+            (eid,)).fetchone()[0]
+        self.assertEqual(log, 1)
+        # عكس قيد ملغى مسبقاً مرفوض
+        with self.assertRaises(ValueError):
+            reverse_journal(self.con, eid, user_id=1, reason="محاولة ثانية")
+
+    # -- إضافي: مصروف وإيراد عبر الصندوق (دوال agent C الجديدة) --
+    def test_expense_and_revenue_affect_cashbox(self):
+        self._fund_cashbox(5000)
+        eid = s.add_expense(self.con, "كهرباء", 1000, cashbox_id=1, user_id=1)
+        self.assertEqual(self._cashbox_balance(), 4000)
+        rid = s.add_revenue(self.con, "عمولة", 500, cashbox_id=1, user_id=1)
+        self.assertEqual(self._cashbox_balance(), 4500)
+        self.assertIsNotNone(self.con.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone())
+        self.assertIsNotNone(self.con.execute("SELECT * FROM revenues WHERE id=?", (rid,)).fetchone())
+        _, td, tc = trial_balance(self.con)
+        self.assertEqual(td, tc)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
