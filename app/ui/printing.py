@@ -153,10 +153,16 @@ def print_html(parent, html, printer_name=None, size="a4"):
     ترفع RuntimeError إن لم تتوفر PySide6.
     """
     try:
-        from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
-        from PySide6.QtWidgets import QMessageBox
-    except ImportError as exc:
-        raise RuntimeError("الطباعة تتطلب PySide6 وهي غير مثبتة في هذه البيئة") from exc
+        # Qt6: QPrinter في QtGui، وQPrintPreviewDialog في QtWidgets
+        # (وحدة QtPrintSupport كانت في Qt5 فقط)
+        from PySide6.QtGui import QPrinter
+        from PySide6.QtWidgets import QPrintPreviewDialog, QMessageBox
+    except ImportError:
+        try:
+            from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
+            from PySide6.QtWidgets import QMessageBox
+        except ImportError as exc:
+            raise RuntimeError("الطباعة تتطلب PySide6 وهي غير مثبتة في هذه البيئة") from exc
     from PySide6.QtGui import QTextDocument
     printer = QPrinter(QPrinter.HighResolution)
     if size == "thermal":
@@ -177,7 +183,12 @@ def print_html(parent, html, printer_name=None, size="a4"):
 def available_printers():
     """أسماء الطابعات المتاحة (قائمة فارغة إن لم تتوفر PySide6)."""
     try:
-        from PySide6.QtPrintSupport import QPrinterInfo
+        # Qt6: QPrinterInfo في QtGui وليس QtPrintSupport (التي كانت في Qt5)
+        from PySide6.QtGui import QPrinterInfo
         return [p.printerName() for p in QPrinterInfo.availablePrinters()]
     except ImportError:
-        return []
+        try:
+            from PySide6.QtPrintSupport import QPrinterInfo
+            return [p.printerName() for p in QPrinterInfo.availablePrinters()]
+        except ImportError:
+            return []

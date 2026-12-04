@@ -21,7 +21,15 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=[(str(ROOT / "assets" / "logo"), "assets/logo")],
-    hiddenimports=[],
+    hiddenimports=[
+        # صفحات الواجهة: تُحمَّل ديناميكياً عبر importlib في main_window،
+        # فلا يكتشفها PyInstaller تلقائياً — بدونها تظهر «قيد التطوير»
+        "app.ui.dashboard", "app.ui.pos", "app.ui.purchases", "app.ui.inventory",
+        "app.ui.parties", "app.ui.counts", "app.ui.cashbox", "app.ui.reports",
+        "app.ui.users", "app.ui.settings", "app.ui.printing", "app.ui.theme",
+        "app.ui.setup_wizard", "app.ui.login", "app.ui.main_window",
+        "app.services", "app.database", "app.models.accounting",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

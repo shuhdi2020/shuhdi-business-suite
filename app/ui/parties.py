@@ -4,7 +4,13 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QTableWidget, QTableWidgetItem, QTabWidget, QMessageBox, QDialog,
                                QFormLayout, QDoubleSpinBox, QComboBox)
 from PySide6.QtCore import Qt
-from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
+try:
+    # Qt6: QPrinter في QtGui، وQPrintPreviewDialog في QtWidgets
+    # (وحدة QtPrintSupport كانت في Qt5 فقط)
+    from PySide6.QtGui import QPrinter
+    from PySide6.QtWidgets import QPrintPreviewDialog
+except ImportError:  # pragma: no cover - توافق Qt5
+    from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 from PySide6.QtGui import QTextDocument
 from ..services import collect_payment
 from .theme import fmt_money

@@ -1,20 +1,43 @@
 # -*- coding: utf-8 -*-
 """النافذة الرئيسية: قائمة جانبية أنيقة، صفحات تُستورد داخل try/except،
-الصفحات غير الجاهزة بعد (الجرد/الصندوق/التقارير/المستخدمون/الإعدادات) تظهر صفحة «قيد التطوير» مؤقتاً."""
+الصفحات غير الجاهزة بعد (الجرد/الصندوق/التقارير/المستخدمون/الإعدادات) تظهر صفحة «قيد التطوير» مؤقتاً.
+
+ملاحظة مهمة للبناء: وحدات الصفحات مستوردة هنا استيراداً ثابتاً (وليس عبر
+importlib فقط) حتى يراها PyInstaller ويضمّها في ملف EXE؛ الاستيراد الديناميكي
+بأسماء نصية لا يكتشفه PyInstaller، فيفشل تحميل الصفحات في النسخة المبنية
+وتظهر صفحة «قيد التطوير» بدلاً منها."""
+import traceback
+from pathlib import Path
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
                                QListWidgetItem, QStackedWidget, QLabel, QStatusBar)
 from PySide6.QtCore import Qt
-from ..config import APP_NAME_AR, COLORS
+from ..config import APP_NAME_AR, COLORS, data_dir
 from ..database import get_setting
 from .theme import has_perm, load_permissions
+# استيراد ثابت لوحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
+from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings  # noqa: F401
+
+
+def _log_page_error(title, exc):
+    """يسجّل خطأ تحميل صفحة في ملف سجل بجانب قاعدة البيانات لتشخيصه لاحقاً."""
+    try:
+        log = data_dir() / "error.log"
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"\n[page-load] {title}: {exc!r}\n{traceback.format_exc()}")
+    except Exception:
+        pass
 
 
 class PlaceholderPage(QWidget):
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, error=""):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         t = QLabel(title); t.setObjectName("title"); lay.addWidget(t)
         lay.addWidget(QLabel("هذه الصفحة قيد التطوير في وحدة أخرى، وستتوفر قريباً."))
+        if error:
+            e = QLabel(f"سبب الفشل (للتشخيص): {error}")
+            e.setWordWrap(True)
+            lay.addWidget(e)
         lay.addStretch()
 
     def set_user(self, user):
@@ -90,8 +113,9 @@ class MainWindow(QMainWindow):
                 try: page.set_user(self.user)
                 except Exception: pass
             return page
-        except Exception:
-            return PlaceholderPage(title)
+        except Exception as exc:
+            _log_page_error(title, exc)
+            return PlaceholderPage(title, error=f"{type(exc).__name__}: {exc}")
 
     def _switch(self, row):
         if row < 0 or row >= len(self.pages):
