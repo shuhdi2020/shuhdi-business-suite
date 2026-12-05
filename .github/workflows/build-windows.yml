@@ -34,8 +34,12 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
 
-      - name: Run tests (business logic, no GUI)
-        run: python -m unittest tests.test_business_logic -v
+      - name: Run tests (business logic + screens)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m unittest tests.test_business_logic -v
+          python -m unittest tests.test_screens -v
 
       - name: Build EXE with PyInstaller
         run: python -m PyInstaller delphi.spec --noconfirm --clean
@@ -44,6 +48,15 @@ jobs:
         run: |
           dir dist
           if (-not (Test-Path dist/TradingSystem.exe)) { throw "EXE not found" }
+
+      - name: Smoke-test the built EXE (all 12 screens)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $proc = Start-Process -FilePath "dist\TradingSystem.exe" -ArgumentList "--smoke-test" -Wait -PassThru -NoNewWindow
+          $logFile = "$env:TEMP\TradingSystem-smoke-test.log"
+          if (Test-Path $logFile) { Get-Content $logFile }
+          if ($proc.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($proc.ExitCode)" }
 
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
