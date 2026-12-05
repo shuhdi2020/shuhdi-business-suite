@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""نقطة الدخول: init_db()، معالج الإعداد إن لم يكتمل، تسجيل الدخول، ثم النافذة الرئيسية. RTL كامل، بدون إنترنت."""
+"""نقطة الدخول: init_db()، معالج الإعداد إن لم يكتمل، تسجيل الدخول، ثم النافذة الرئيسية. RTL كامل، بدون إنترنت.
+
+وضع إضافي: --smoke-test — يبني النافذة الرئيسية وكل صفحاتها الاثنتي عشرة
+دون معالج إعداد أو تسجيل دخول أو لمس قاعدة البيانات الحقيقية، لاختبار
+الـ EXE المبني نفسه على جهاز البناء (يفشل إن غابت أي صفحة من الـ EXE)."""
 import sys
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import Qt
@@ -11,7 +15,112 @@ from app.ui.login import LoginDialog
 from app.ui.main_window import MainWindow
 
 
+def _smoke_test():
+    """اختبار دخان للـ EXE المبني: يبني كل الصفحات ويتحقق منها دون أي واجهة
+    تفاعلية. يُشغَّل: TradingSystem.exe --smoke-test (مع QT_QPA_PLATFORM=offscreen).
+    يعيد 0 ويطبع «SMOKE OK: 12 pages» عند النجاح، أو 1 عند أي فشل.
+    لا يلمس قاعدة البيانات الحقيقية (ذاكرة فقط) ولا الشبكة، ولا يعرض أي حوار.
+    يكتب السجل أيضاً في ملف مؤقت %TEMP%/TradingSystem-smoke-test.log لأن
+    الـ EXE بلا نافذة طرفية (console=False) فلا يظهر stdout."""
+    import os
+    import tempfile
+    import traceback
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    log_path = os.path.join(tempfile.gettempdir(), "TradingSystem-smoke-test.log")
+    log = open(log_path, "w", encoding="utf-8")
+
+    def emit(line):
+        log.write(line + "\n")
+        log.flush()
+        print(line, flush=True)
+
+    try:
+        from PySide6.QtWidgets import QMessageBox
+        from PySide6.QtCore import QObject
+        from app import services as s
+        from app.ui.main_window import MainWindow as _MainWindow
+
+        app = QApplication.instance() or QApplication(["smoke-test"])
+        app.setApplicationName("TradingSystem")  # معرّف داخلي فقط، لا يظهر للمستخدم
+        app.setLayoutDirection(Qt.RightToLeft)
+        apply_theme(app)
+
+        # الحوارات المنبثقة تحجب التنفيذ حتى في offscreen؛ استبدالها بنسخ صامتة
+        # أثناء الاختبار فقط (كما في tests/test_screens.py).
+        orig = {}
+        for name in ("information", "warning", "critical"):
+            orig[name] = getattr(QMessageBox, name)
+            setattr(QMessageBox, name, staticmethod(lambda *a, **k: None))
+        orig["question"] = QMessageBox.question
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+
+        try:
+            con = init_db(":memory:")
+            s.create_user(con, "admin", "admin123", "مدير النظام", "admin", must_change=0)
+            con.commit()
+            s.create_product(con, "صابون سائل", barcode="2088",
+                             purchase_price=100, sale_price=150, qty=10)
+            admin = {"id": 1, "username": "admin", "full_name": "مدير النظام",
+                     "role": "admin", "permissions": ["*"]}
+
+            win = _MainWindow(con, admin)
+            if win.nav.count() != 12 or win.stack.count() != 12:
+                raise RuntimeError(
+                    f"عدد الصفحات nav={win.nav.count()} stack={win.stack.count()} وليس 12")
+            if len(win._order) != 12:
+                raise RuntimeError(f"ترتيب الصفحات {len(win._order)} وليس 12 صفحة")
+
+            bad_words = ("قيد التطوير", "SHUHDI", "شُهدي", "دلفي")
+            for i, title in enumerate(win._order):
+                page = win.pages[title]
+                if page is None:
+                    raise RuntimeError(f"الصفحة مفقودة: {title}")
+                if "Placeholder" in type(page).__name__:
+                    raise RuntimeError(f"صفحة بديلة بدل {title}")
+                win.nav.setCurrentRow(i)
+                app.processEvents()
+                page.refresh()  # أي استثناء هنا = فشل (لا يُبتلع كما في _switch)
+                app.processEvents()
+                texts = [title]
+                for w in page.findChildren(QObject):
+                    try:
+                        texts.append(w.text())
+                    except Exception:
+                        pass
+                    try:
+                        texts.append(w.windowTitle())
+                    except Exception:
+                        pass
+                joined = " ".join(t for t in texts if isinstance(t, str))
+                for bad in bad_words:
+                    if bad in joined:
+                        raise RuntimeError(f"نص ممنوع «{bad}» في صفحة {title}")
+                emit(f"SMOKE OK: {title} ({type(page).__name__})")
+            win.close()
+            con.close()
+            emit("SMOKE OK: 12 pages")
+            return 0
+        finally:
+            for name, fn in orig.items():
+                setattr(QMessageBox, name, fn)
+    except Exception:
+        traceback.print_exc()
+        try:
+            log.write(traceback.format_exc())
+            log.flush()
+        except Exception:
+            pass
+        return 1
+    finally:
+        try:
+            log.close()
+        except Exception:
+            pass
+
+
 def main():
+    if "--smoke-test" in sys.argv:
+        return _smoke_test()
     app = QApplication(sys.argv)
     app.setApplicationName("TradingSystem")  # معرّف داخلي فقط، لا يظهر للمستخدم
     app.setLayoutDirection(Qt.RightToLeft)
