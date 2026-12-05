@@ -25,7 +25,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm
+    from .theme import has_perm, section_label, align_numbers
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -36,6 +36,13 @@ except ImportError:
         if "*" in perms or perm in perms:
             return True
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+    def section_label(text):
+        from PySide6.QtWidgets import QLabel
+        return QLabel(text)
+
+    def align_numbers(table, cols):
+        pass
 
 try:
     from ..config import COLORS, BASE_CURRENCY
@@ -144,6 +151,8 @@ class CountsWidget(QWidget):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         title = QLabel("إدارة الجرد")
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
@@ -164,20 +173,24 @@ class CountsWidget(QWidget):
         bar.addStretch()
         layout.addLayout(bar)
 
-        layout.addWidget(QLabel("عمليات الجرد:"))
+        layout.addWidget(section_label("عمليات الجرد:"))
         self.counts_table = QTableWidget()
         self.counts_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.counts_table.setColumnCount(6)
         self.counts_table.setHorizontalHeaderLabels(
             ["رقم الجرد", "النوع", "تاريخ البداية", "تاريخ النهاية", "الحالة", "المنشئ"])
+        self.counts_table.setMaximumHeight(260)
+        self.counts_table.resizeColumnsToContents()
         self.counts_table.itemSelectionChanged.connect(self._on_count_selected)
         layout.addWidget(self.counts_table)
 
-        layout.addWidget(QLabel("تفاصيل الجرد — أدخل الكمية الفعلية في عمود «الفعلي»:"))
+        layout.addWidget(section_label("تفاصيل الجرد — أدخل الكمية الفعلية في عمود «الفعلي»:"))
         self.lines_table = QTableWidget()
         self.lines_table.setColumnCount(6)
         self.lines_table.setHorizontalHeaderLabels(
             ["الصنف", "الكمية الدفترية (مجمّدة)", "الكمية الفعلية", "الفرق", "قيمة الفرق", "متوسط التكلفة"])
+        self.lines_table.setMaximumHeight(300)
+        self.lines_table.resizeColumnsToContents()
         self.lines_table.cellChanged.connect(self._on_actual_edited)
         layout.addWidget(self.lines_table)
         self.summary_label = QLabel("")
@@ -273,6 +286,7 @@ class CountsWidget(QWidget):
                 self.lines_table.setItem(i, j, item)
         self.lines_table.blockSignals(False)
         self.lines_table.resizeColumnsToContents()
+        align_numbers(self.lines_table, (1, 2, 3, 4, 5))
         self._update_summary()
 
     def _on_actual_edited(self, row, col):

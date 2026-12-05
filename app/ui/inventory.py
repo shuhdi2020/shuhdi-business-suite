@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDialog, QFormLayout, QTabWidget)
 from PySide6.QtCore import Qt
 from ..services import create_product
-from .theme import fmt_money
+from .theme import fmt_money, section_label, align_numbers
 
 
 class ProductDialog(QDialog):
@@ -74,6 +74,8 @@ class InventoryPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
         title = QLabel("المخزون"); title.setObjectName("title"); lay.addWidget(title)
 
         top = QHBoxLayout()
@@ -89,12 +91,16 @@ class InventoryPage(QWidget):
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["الصنف", "الباركود", "التصنيف", "سعر الشراء", "سعر البيع", "الكمية", "حد إعادة الطلب"])
+        self.table.setMaximumHeight(380)
+        self.table.resizeColumnsToContents()
         self.table.itemSelectionChanged.connect(self._show_movements)
         lay.addWidget(self.table)
 
-        lay.addWidget(QLabel("حركة الصنف المحدد:"))
+        lay.addWidget(section_label("حركة الصنف المحدد:"))
         self.mov = QTableWidget(0, 5)
         self.mov.setHorizontalHeaderLabels(["التاريخ", "نوع الحركة", "التغير", "التكلفة", "المرجع"])
+        self.mov.setMaximumHeight(220)
+        self.mov.resizeColumnsToContents()
         lay.addWidget(self.mov)
         self.refresh()
 
@@ -127,6 +133,8 @@ class InventoryPage(QWidget):
             for j, v in enumerate(vals):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
+        align_numbers(self.table, (3, 4, 5, 6))
+        align_numbers(self.mov, (2, 3))
 
     def _selected_id(self):
         row = self.table.currentRow()
@@ -168,3 +176,4 @@ class InventoryPage(QWidget):
         for i, r in enumerate(rows):
             for j, v in enumerate([r["created_at"], r["ref_type"] or "", str(r["qty_change"]), fmt_money(r["cost"]), str(r["ref_id"] or "")]):
                 self.mov.setItem(i, j, QTableWidgetItem(str(v)))
+        align_numbers(self.mov, (2, 3))

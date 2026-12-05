@@ -16,12 +16,17 @@ BASE_CURRENCY = "LYD"
 CURRENCY_DECIMALS = 3
 VERSION = "1.0.0"
 
-# الألوان — أزرق داكن وأزرق ملكي وذهبي ورمادي فاتح (كما في شاشات دلفي)
+# الألوان — كما في شاشات الفيديو: أزرق داكن جداً للشرائط العلوية، أزرق ملكي
+# للأزرار والشبكات، رمادي فاتح لخلفيات النوافذ والجداول، أبيض للحقول،
+# ذهبي لعناوين الشاشة الرئيسية، أحمر للأرصدة السالبة، أخضر للموجبة/القبول.
 COLORS = {
-    "navy": "#0B2C4A", "navy_light": "#1F5FA8", "gold": "#C9A227",
-    "gold_light": "#E3C565", "white": "#FFFFFF", "light_grey": "#F2F4F7",
-    "grey": "#E8ECF0", "text": "#1A2733", "muted": "#6B7A88",
+    "navy": "#0A2A5E", "navy_light": "#1F5FA8", "royal": "#1F5FA8",
+    "royal_dark": "#174A7C", "royal_light": "#2A6FC0",
+    "gold": "#C9A227", "gold_light": "#E3C565",
+    "white": "#FFFFFF", "light_grey": "#EDEFF2", "grey": "#C5CDD5",
+    "text": "#1A2733", "muted": "#5A6B7A",
     "green": "#1E8E5A", "red": "#C0392B", "amber": "#B7791F",
+    "select_blue": "#BFD9F2", "header_blue": "#1F5FA8",
 }
 FONT_FAMILY = "Segoe UI"  # خط واضح؛ على لينكس يقع تلقائياً على بديل متاح
 

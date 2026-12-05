@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDoubleSpinBox, QDateEdit, QCheckBox)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_employee
-from .theme import fmt_money
+from .theme import fmt_money, align_numbers
 
 
 class EmployeeDialog(QDialog):
@@ -75,6 +75,8 @@ class EmployeesPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
         title = QLabel("الموظفون"); title.setObjectName("title"); lay.addWidget(title)
         top = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("ابحث عن موظف…")
@@ -112,6 +114,7 @@ class EmployeesPage(QWidget):
             for j, v in enumerate(vals):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
+        align_numbers(self.table, (3,))
         self.total_label.setText(f"إجمالي رواتب النشطين: {fmt_money(total)}")
 
     def _selected_id(self):

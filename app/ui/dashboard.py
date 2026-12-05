@@ -3,12 +3,12 @@
 from datetime import date, timedelta
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                QDateEdit, QPushButton, QTableWidget, QTableWidgetItem,
-                               QGridLayout, QScrollArea)
+                               QGridLayout, QGroupBox, QFrame, QScrollArea)
 from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtCore import Qt, QDate
 from ..config import COLORS
 from ..services import dashboard, profit, low_stock
-from .theme import fmt_money, stat_card
+from .theme import fmt_money, stat_card, align_numbers
 
 
 class SalesChart(QWidget):
@@ -35,7 +35,7 @@ class SalesChart(QWidget):
         for i, (label, value) in enumerate(self.data):
             bh = int((h - 50) * value / mx)
             x = 10 + i * (bw + 8)
-            p.setBrush(QColor(COLORS["navy"])); p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COLORS["royal"])); p.setPen(Qt.NoPen)
             p.drawRect(x, h - 30 - bh, bw, bh)
             p.setPen(QPen(QColor(COLORS["text"])))
             p.drawText(x - 4, h - 30 - bh - 4, bw + 8, 14, Qt.AlignCenter, f"{value:,.0f}")
@@ -43,26 +43,70 @@ class SalesChart(QWidget):
 
 
 class DashboardPage(QWidget):
+    """الشاشة الرئيسية على نمط الفيديو: لوحة زرقاء بزرّين كبيرين
+    (نقطة بيع أخضر / نقطة ترجيع أحمر)، ثم ملخص اليوم ورسم المبيعات
+    وآخر الفواتير — بدون اسم وبدون شعار."""
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
-        lay = QVBoxLayout(self)
-        title = QLabel("لوحة التحكم"); title.setObjectName("title"); lay.addWidget(title)
+        # المحتوى داخل منطقة تمرير حتى لا يُقصّ على الشاشات القصيرة
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(10)
 
+        # اللوحة الزرقاء (شاشة البداية): زران كبيران فقط — بدون اسم وبدون شعار
+        splash = QFrame()
+        splash.setStyleSheet(
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 #0A2A5E, stop:1 #1F5FA8); border: 1px solid #174A7C; border-radius: 4px; }"
+            "QLabel { background: transparent; color: white; }")
+        s_lay = QVBoxLayout(splash)
+        s_lay.setContentsMargins(20, 18, 20, 18)
+        s_lay.setSpacing(12)
+        hint = QLabel("العملة: الدينار الليبي (LYD) — 3 خانات عشرية")
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet("font-size: 13px; color: #D6E4F5;")
+        s_lay.addWidget(hint)
+        btns = QHBoxLayout()
+        btns.addStretch()
+        self.pos_btn = QPushButton("نقطة بيع")
+        self.pos_btn.setObjectName("gold")
+        self.pos_btn.setMinimumSize(230, 92)
+        self.pos_btn.setStyleSheet("font-size: 20px; font-weight: bold;")
+        self.pos_btn.clicked.connect(self._go_pos)
+        btns.addWidget(self.pos_btn)
+        btns.addSpacing(24)
+        self.ret_btn = QPushButton("نقطة ترجيع")
+        self.ret_btn.setObjectName("danger")
+        self.ret_btn.setMinimumSize(230, 92)
+        self.ret_btn.setStyleSheet("font-size: 20px; font-weight: bold;")
+        self.ret_btn.clicked.connect(self._go_returns)
+        btns.addWidget(self.ret_btn)
+        btns.addStretch()
+        s_lay.addLayout(btns)
+        lay.addWidget(splash)
+
+        # ملخص اليوم في صندوق أبيض
+        summary = QGroupBox("ملخص اليوم")
+        sbox = QVBoxLayout(summary)
         bar = QHBoxLayout()
         self.period = QComboBox(); self.period.addItems(["اليوم", "هذا الشهر", "تخصيص"])
         self.period.currentTextChanged.connect(self._on_period)
         self.from_date = QDateEdit(QDate.currentDate()); self.from_date.setCalendarPopup(True)
+        self.from_date.setDisplayFormat("yyyy-MM-dd")
         self.to_date = QDateEdit(QDate.currentDate()); self.to_date.setCalendarPopup(True)
+        self.to_date.setDisplayFormat("yyyy-MM-dd")
         self.from_date.setEnabled(False); self.to_date.setEnabled(False)
         btn = QPushButton("تحديث"); btn.clicked.connect(self.refresh)
         bar.addWidget(QLabel("الفترة:")); bar.addWidget(self.period)
         bar.addWidget(QLabel("من:")); bar.addWidget(self.from_date)
         bar.addWidget(QLabel("إلى:")); bar.addWidget(self.to_date)
         bar.addWidget(btn); bar.addStretch()
-        lay.addLayout(bar)
-
+        sbox.addLayout(bar)
         grid = QGridLayout()
+        grid.setSpacing(8)
         self.cards = {}
         for i, key in enumerate(["sales_today", "gross_profit", "net_profit", "purchases",
                                  "expenses", "cash", "customers_debt", "suppliers_due"]):
@@ -72,21 +116,48 @@ class DashboardPage(QWidget):
             card, val = stat_card(labels[key], "0.000")
             self.cards[key] = val
             grid.addWidget(card, i // 4, i % 4)
-        lay.addLayout(grid)
+        sbox.addLayout(grid)
+        lay.addWidget(summary)
 
-        lay.addWidget(QLabel("مبيعات الفترة (يومياً)"))
-        self.chart = SalesChart(); lay.addWidget(self.chart)
+        chart_box = QGroupBox("مبيعات الفترة (يومياً)")
+        cbox = QVBoxLayout(chart_box)
+        self.chart = SalesChart(); cbox.addWidget(self.chart)
+        lay.addWidget(chart_box)
 
-        lay.addWidget(QLabel("الأصناف منخفضة الكمية"))
+        low_box = QGroupBox("الأصناف منخفضة الكمية")
+        lbox = QVBoxLayout(low_box)
         self.low_table = QTableWidget(0, 3)
         self.low_table.setHorizontalHeaderLabels(["الصنف", "الكمية", "حد إعادة الطلب"])
-        lay.addWidget(self.low_table)
+        self.low_table.setMaximumHeight(170)
+        lbox.addWidget(self.low_table)
+        lay.addWidget(low_box)
 
-        lay.addWidget(QLabel("آخر الفواتير"))
+        inv_box = QGroupBox("آخر الفواتير")
+        ibox = QVBoxLayout(inv_box)
         self.inv_table = QTableWidget(0, 5)
         self.inv_table.setHorizontalHeaderLabels(["الرقم", "التاريخ", "العميل", "الإجمالي", "المتبقي"])
-        lay.addWidget(self.inv_table)
+        self.inv_table.setMaximumHeight(170)
+        ibox.addWidget(self.inv_table)
+        lay.addWidget(inv_box)
+
+        scroll = QScrollArea()
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        page_lay = QVBoxLayout(self)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        page_lay.addWidget(scroll)
         self.refresh()
+
+    def _go_pos(self):
+        win = self.window()
+        if win is not None and hasattr(win, "show_page"):
+            win.show_page("نقطة بيع")
+
+    def _go_returns(self):
+        win = self.window()
+        if win is not None and hasattr(win, "_open_returns"):
+            win._open_returns()
 
     def set_user(self, user):
         self.user = user; self.refresh()
@@ -135,3 +206,7 @@ class DashboardPage(QWidget):
         for i, r in enumerate(invs):
             for j, v in enumerate([r["number"], r["date"], r["cust"], fmt_money(r["total"], curr), fmt_money(r["remaining"], curr)]):
                 self.inv_table.setItem(i, j, QTableWidgetItem(str(v)))
+        align_numbers(self.low_table, (1, 2))
+        align_numbers(self.inv_table, (3, 4))
+        self.low_table.resizeColumnsToContents()
+        self.inv_table.resizeColumnsToContents()

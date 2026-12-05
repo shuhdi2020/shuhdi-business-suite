@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QInputDialog)
 from PySide6.QtCore import Qt
 from ..services import create_purchase
-from .theme import fmt_money
+from .theme import fmt_money, section_label, align_numbers
 
 
 class PurchasesPage(QWidget):
@@ -14,6 +14,8 @@ class PurchasesPage(QWidget):
         self.con, self.user = con, user
         self.lines = {}  # product_id -> {name, price, qty}
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
         title = QLabel("المشتريات"); title.setObjectName("title"); lay.addWidget(title)
 
         top = QHBoxLayout()
@@ -24,12 +26,14 @@ class PurchasesPage(QWidget):
 
         self.results = QTableWidget(0, 4)
         self.results.setHorizontalHeaderLabels(["الصنف", "الباركود", "سعر الشراء", "الكمية الحالية"])
+        self.results.setMaximumHeight(220)
         self.results.cellDoubleClicked.connect(self._add_from_results)
         lay.addWidget(self.results)
 
-        lay.addWidget(QLabel("أصناف الفاتورة (انقر مرتين على الكمية أو السعر للتعديل):"))
+        lay.addWidget(section_label("أصناف الفاتورة (انقر مرتين على الكمية أو السعر للتعديل):"))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["الصنف", "سعر الشراء", "الكمية", "الإجمالي", ""])
+        self.table.setMaximumHeight(220)
         self.table.cellDoubleClicked.connect(self._edit_line)
         lay.addWidget(self.table)
 
@@ -60,9 +64,10 @@ class PurchasesPage(QWidget):
         btns.addWidget(b_ok); btns.addWidget(b_cl); btns.addStretch()
         lay.addLayout(btns)
 
-        lay.addWidget(QLabel("آخر فواتير الشراء:"))
+        lay.addWidget(section_label("آخر فواتير الشراء:"))
         self.hist = QTableWidget(0, 5)
         self.hist.setHorizontalHeaderLabels(["الرقم", "التاريخ", "المورد", "الإجمالي", "المتبقي"])
+        self.hist.setMaximumHeight(200)
         lay.addWidget(self.hist)
         self.refresh()
 
@@ -83,6 +88,9 @@ class PurchasesPage(QWidget):
         for i, r in enumerate(rows):
             for j, v in enumerate([r["number"], r["date"], r["sup"], fmt_money(r["total"]), fmt_money(r["remaining"])]):
                 self.hist.setItem(i, j, QTableWidgetItem(str(v)))
+        align_numbers(self.results, (2, 3))
+        align_numbers(self.table, (1, 2, 3))
+        align_numbers(self.hist, (3, 4))
 
     def _search(self):
         q = self.search.text().strip()

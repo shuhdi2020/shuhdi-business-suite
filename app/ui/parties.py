@@ -16,7 +16,7 @@ import csv
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QTabWidget, QMessageBox, QDialog,
                                QFormLayout, QDoubleSpinBox, QComboBox, QDateEdit, QRadioButton,
-                               QCheckBox, QButtonGroup, QMenu, QFileDialog)
+                               QCheckBox, QButtonGroup, QMenu, QFileDialog, QGroupBox, QScrollArea)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence, QTextDocument
 try:
@@ -29,7 +29,7 @@ except ImportError:  # noqa: BLE001
     from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 from ..services import collect_payment, customer_balance, supplier_balance, debt_statement
 from ..database import get_setting
-from .theme import fmt_money
+from .theme import fmt_money, section_label, align_numbers, tidy_page
 from .printing import table_html, print_html
 
 SALE_TYPES = ["قطاعي", "جملة 1", "جملة 2", "تكلفة"]
@@ -115,23 +115,35 @@ class _CustomerCard(QWidget):
 
     # ---------- بناء الواجهة ----------
     def _build_ui(self):
-        lay = QVBoxLayout(self)
-        # شريط الأدوات
-        tb = QHBoxLayout()
+        # المحتوى داخل منطقة تمرير حتى لا يُقصّ على الشاشات القصيرة
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
+        # شريط الأدوات — صفان كما في الفيديو حتى لا تتزاحم الأزرار
+        tb1 = QHBoxLayout()
         self.b_search = QPushButton("بحث"); self.b_search.clicked.connect(self._focus_search)
         self.b_close = QPushButton("إغلاق"); self.b_close.clicked.connect(self._go_home)
-        tb.addWidget(self.b_search); tb.addWidget(self.b_close)
-        tb.addWidget(QLabel("من:"))
+        tb1.addWidget(self.b_search); tb1.addWidget(self.b_close)
+        tb1.addWidget(QLabel("من:"))
         self.date_from = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day()))
         self.date_from.setCalendarPopup(True); self.date_from.setDisplayFormat("yyyy-MM-dd")
-        tb.addWidget(self.date_from)
-        tb.addWidget(QLabel("إلى:"))
+        tb1.addWidget(self.date_from)
+        tb1.addWidget(QLabel("إلى:"))
         self.date_to = QDateEdit(QDate.currentDate())
         self.date_to.setCalendarPopup(True); self.date_to.setDisplayFormat("yyyy-MM-dd")
-        tb.addWidget(self.date_to)
+        tb1.addWidget(self.date_to)
         self.b_stmt = QPushButton("كشف حساب"); self.b_stmt.clicked.connect(self._customer_details)
-        self.b_share = QPushButton("كشف حساب SMS / WhatsApp"); self.b_share.clicked.connect(self._share_statement)
+        self.b_share = QPushButton("مشاركة الكشف"); self.b_share.clicked.connect(self._share_statement)
+        self.b_share.setToolTip("مشاركة كشف الحساب عبر SMS / WhatsApp")
         self.b_refresh = QPushButton("تحديث"); self.b_refresh.clicked.connect(self.refresh)
+        for b in (self.b_search, self.b_close, self.b_stmt, self.b_share, self.b_refresh):
+            b.setStyleSheet("font-size: 12px; padding: 7px 10px;")
+        tb1.addWidget(self.b_stmt); tb1.addWidget(self.b_share); tb1.addWidget(self.b_refresh)
+        tb1.addStretch()
+        lay.addLayout(tb1)
+
+        tb2 = QHBoxLayout()
         self.b_add = QPushButton("إضافة  F8"); self.b_add.setObjectName("gold"); self.b_add.clicked.connect(self._add)
         self.b_edit = QPushButton("تعديل  F7"); self.b_edit.clicked.connect(self._edit)
         self.b_save = QPushButton("حفظ  F6"); self.b_save.setObjectName("gold"); self.b_save.clicked.connect(self._save)
@@ -140,11 +152,12 @@ class _CustomerCard(QWidget):
         self.b_last = QPushButton("السجل الأخير"); self.b_last.clicked.connect(lambda: self._navigate(first=False))
         self.b_undo = QPushButton("تراجع  F5"); self.b_undo.clicked.connect(self._undo)
         self.b_tools = QPushButton("أدوات"); self.b_tools.clicked.connect(self._tools_menu)
-        for b in (self.b_stmt, self.b_share, self.b_refresh, self.b_add, self.b_edit, self.b_save,
-                  self.b_del, self.b_first, self.b_last, self.b_undo, self.b_tools):
-            tb.addWidget(b)
-        tb.addStretch()
-        lay.addLayout(tb)
+        for b in (self.b_add, self.b_edit, self.b_save, self.b_del,
+                  self.b_first, self.b_last, self.b_undo, self.b_tools):
+            b.setStyleSheet("font-size: 12px; padding: 7px 10px;")
+            tb2.addWidget(b)
+        tb2.addStretch()
+        lay.addLayout(tb2)
 
         # بحث سريع
         srow = QHBoxLayout()
@@ -157,12 +170,16 @@ class _CustomerCard(QWidget):
 
         # الوسط: الحقول (يمين) + أزرار العمليات والكشوفات (يسار)
         mid = QHBoxLayout()
-        form_wrap = QWidget()
-        form = QFormLayout(form_wrap)
+        mid.setSpacing(10)
+        card_box = QGroupBox("بطاقة العميل")
+        form = QFormLayout(card_box)
+        form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignLeft)
         self.f_id = QLineEdit(); self.f_id.setReadOnly(True)
         self.f_name = QLineEdit()
         self.f_opening = QDoubleSpinBox(); self.f_opening.setRange(-10**12, 10**12); self.f_opening.setDecimals(3)
         self.f_current = QLineEdit(); self.f_current.setReadOnly(True)
+        self.f_current.setStyleSheet("font-size: 18px; font-weight: bold;")
         self.f_credit_limit = QDoubleSpinBox(); self.f_credit_limit.setRange(0, 10**12); self.f_credit_limit.setDecimals(3)
         self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("بدون صفر في البداية")
         self.f_landline = QLineEdit()
@@ -174,7 +191,8 @@ class _CustomerCard(QWidget):
         self.f_notes = QLineEdit()
         form.addRow("رقم العميل:", self.f_id)
         form.addRow("اسم العميل:", self.f_name)
-        form.addRow("رصيد أول المدة (سالب = مدين لنا، موجب = دائن):", self.f_opening)
+        form.addRow("رصيد أول المدة:", self.f_opening)
+        self.f_opening.setToolTip("سالب = العميل مدين لنا، موجب = دائن لنا")
         form.addRow("الرصيد الحالي:", self.f_current)
         form.addRow("سقف الدين:", self.f_credit_limit)
         form.addRow("الهاتف النقال:", self.f_phone)
@@ -224,11 +242,12 @@ class _CustomerCard(QWidget):
         self.b_pos = QPushButton("نقطة بيع"); self.b_pos.clicked.connect(self._go_pos)
         ops.addWidget(self.b_collect); ops.addWidget(self.b_pay); ops.addWidget(self.b_pos)
         form.addRow(ops)
-        mid.addWidget(form_wrap, 2)
+        mid.addWidget(card_box, 2)
 
         # القائمة الجانبية: 15 زر كشوفات
-        side = QVBoxLayout()
-        side.addWidget(QLabel("كشوفات العميل:"))
+        side_box = QGroupBox("كشوفات العميل")
+        side = QVBoxLayout(side_box)
+        side.setSpacing(4)
         self._side_buttons = []
         for label, slot in [
             ("كشف الديون", self.open_debt_statement),
@@ -248,28 +267,39 @@ class _CustomerCard(QWidget):
             ("إكسل", self._export_excel),
         ]:
             b = QPushButton(label)
+            b.setMinimumHeight(30)
             b.clicked.connect(slot)
             self._side_buttons.append(b)
             side.addWidget(b)
         side.addStretch()
-        mid.addLayout(side, 1)
+        mid.addWidget(side_box, 1)
         lay.addLayout(mid)
 
         # الجدول السفلي — أعمدة دلفي السبعة
-        lay.addWidget(QLabel("قائمة العملاء:"))
+        lay.addWidget(section_label("قائمة العملاء:"))
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
             ["رقم العميل", "اسم العميل", "المحمول", "الرصيد الحالي", "تاريخ آخر تعامل", "المنطقة", "المندوب"])
+        self.table.setMaximumHeight(220)
         self.table.itemSelectionChanged.connect(self._on_select)
         lay.addWidget(self.table)
 
-        lay.addWidget(QLabel("كشف حساب العميل المحدد:"))
+        lay.addWidget(section_label("كشف حساب العميل المحدد:"))
         self.stmt = QTableWidget(0, 4)
         self.stmt.setHorizontalHeaderLabels(["التاريخ", "البيان", "مدين", "دائن"])
+        self.stmt.setMaximumHeight(160)
         lay.addWidget(self.stmt)
         self.balance_label = QLabel("الرصيد: 0.000")
-        self.balance_label.setObjectName("cardValue")
+        self.balance_label.setObjectName("bigBalance")
         lay.addWidget(self.balance_label)
+
+        scroll = QScrollArea()
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        page_lay = QVBoxLayout(self)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        page_lay.addWidget(scroll)
 
     def _build_shortcuts(self):
         def sc(key, fn):
@@ -347,7 +377,12 @@ class _CustomerCard(QWidget):
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         if self.current_id:
             self._load_customer(self.current_id)
+        elif rows and not self.editing:
+            # لا عميل محدد: اعرض أول عميل كما في الفيديو (بطاقة مملوءة ورصيد ظاهر)
+            self._load_customer(rows[0]["id"])
+            self.table.setCurrentCell(0, 0)
         self._show_statement()
+        align_numbers(self.table, (3,))
 
     def _selected_id(self):
         row = self.table.currentRow()
@@ -372,8 +407,10 @@ class _CustomerCard(QWidget):
         self.f_opening.setValue(row["opening_balance"] or 0)
         bal = customer_balance(self.con, pid)
         self.f_current.setText(f"{bal:,.3f}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
-        self.f_current.setStyleSheet("color: #C0392B; font-weight: bold;" if bal < 0 else
-                                     "color: #1E8E5A; font-weight: bold;" if bal > 0 else "")
+        self.f_current.setStyleSheet(
+            "font-size: 18px; font-weight: bold; color: #C0392B; background: #FDECEA;" if bal < 0 else
+            "font-size: 18px; font-weight: bold; color: #1E8E5A; background: #E6F4EA;" if bal > 0 else
+            "font-size: 18px; font-weight: bold;")
         self.f_credit_limit.setValue(row["credit_limit"] or 0)
         self.f_phone.setText(row["phone"] or "")
         self.f_landline.setText(row["landline"] or "")
@@ -578,6 +615,9 @@ class _CustomerCard(QWidget):
         bal = customer_balance(self.con, self.current_id)
         self.balance_label.setText(
             f"الرصيد الحالي: {bal:,.3f}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
+        self.balance_label.setStyleSheet("color: #C0392B;" if bal < 0 else
+                                         "color: #1E8E5A;" if bal > 0 else "")
+        align_numbers(self.stmt, (2, 3))
 
     def _customer_details(self):
         if not self.current_id:
@@ -801,6 +841,8 @@ class _SupplierTab(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
         top = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("ابحث عن مورد…")
         self.search.textChanged.connect(self.refresh)
@@ -838,6 +880,7 @@ class _SupplierTab(QWidget):
             for j, v in enumerate([r["name"], r["phone"] or "", r["address"] or "", fmt_money(bal)]):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
+        align_numbers(self.table, (3,))
         self._show_statement()
 
     def _selected(self):
@@ -963,6 +1006,8 @@ class PartiesPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
         title = QLabel("بطاقة عميل"); title.setObjectName("title"); lay.addWidget(title)
         tabs = QTabWidget()
         self.cust_tab = _CustomerCard(con, user)

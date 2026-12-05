@@ -28,7 +28,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm
+    from .theme import has_perm, section_label
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -39,6 +39,10 @@ except ImportError:
         if "*" in perms or perm in perms:
             return True
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+    def section_label(text):
+        from PySide6.QtWidgets import QLabel
+        return QLabel(text)
 
 try:
     from ..config import COLORS, BASE_CURRENCY, db_path, backup_dir
@@ -102,12 +106,14 @@ class SettingsWidget(QWidget):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         title = QLabel("الإعدادات")
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
 
         # ---- عام ----
-        layout.addWidget(QLabel("البيانات العامة:"))
+        layout.addWidget(section_label("البيانات العامة:"))
         row = QHBoxLayout()
         row.addWidget(QLabel("اسم المحل (اختياري):"))
         self.store_name = QLineEdit()
@@ -125,10 +131,11 @@ class SettingsWidget(QWidget):
         layout.addWidget(self.receipt_footer)
 
         # ---- العملات وأسعار الصرف ----
-        layout.addWidget(QLabel("العملات وأسعار الصرف (يُحفظ سعر الصرف بتاريخه ويُسجَّل وقت كل معاملة):"))
+        layout.addWidget(section_label("العملات وأسعار الصرف (يُحفظ سعر الصرف بتاريخه ويُسجَّل وقت كل معاملة):"))
         cur_row = QHBoxLayout()
         self.currencies_table = QTableWidget()
         self.currencies_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.currencies_table.setMaximumHeight(150)
         self.currencies_table.setColumnCount(3)
         self.currencies_table.setHorizontalHeaderLabels(["الرمز", "الاسم", "آخر سعر صرف"])
         cur_row.addWidget(self.currencies_table)
@@ -144,7 +151,7 @@ class SettingsWidget(QWidget):
         layout.addLayout(cur_row)
 
         # ---- الطابعات ----
-        layout.addWidget(QLabel("الطابعات:"))
+        layout.addWidget(section_label("الطابعات:"))
         pr_row = QHBoxLayout()
         pr_row.addWidget(QLabel("الطابعة الحرارية:"))
         self.thermal_printer = QComboBox()
@@ -159,7 +166,7 @@ class SettingsWidget(QWidget):
         layout.addLayout(pr_row)
 
         # ---- النسخ الاحتياطي ----
-        layout.addWidget(QLabel("النسخ الاحتياطي والاستعادة:"))
+        layout.addWidget(section_label("النسخ الاحتياطي والاستعادة:"))
         bk_row = QHBoxLayout()
         self.auto_backup = QCheckBox("نسخ احتياطي تلقائي عند إغلاق البرنامج")
         self.auto_backup.stateChanged.connect(self._on_toggle_auto_backup)

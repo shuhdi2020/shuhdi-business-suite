@@ -16,9 +16,9 @@ import traceback
 from pathlib import Path
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
                                QListWidgetItem, QStackedWidget, QStatusBar, QMenuBar, QToolBar,
-                               QDialog, QLabel, QPushButton, QMessageBox,
+                               QDialog, QLabel, QPushButton, QMessageBox, QFrame,
                                QLineEdit, QGridLayout)
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QAction
 from ..config import COLORS, data_dir, VERSION
 from ..database import get_setting
@@ -147,14 +147,33 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         self.setCentralWidget(central)
-        lay = QHBoxLayout(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # الشريطان الأزرقان الداكنان أعلى الشاشة كما في الفيديو
+        strip = QFrame()
+        strip.setFixedHeight(10)
+        strip.setStyleSheet(f"background: {COLORS['navy']}; border: none;")
+        outer.addWidget(strip)
+
+        lay = QHBoxLayout()
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(8)
+        nav_wrap = QVBoxLayout()
+        nav_wrap.setContentsMargins(0, 0, 0, 0)
+        nav_wrap.setSpacing(4)
+        nav_title = QLabel("القائمة الرئيسية")
+        nav_title.setObjectName("section")
+        nav_wrap.addWidget(nav_title)
         self.nav = QListWidget()
-        self.nav.setFixedWidth(210)
+        self.nav.setFixedWidth(200)
         self.nav.currentRowChanged.connect(self._switch)
-        lay.addWidget(self.nav)
+        nav_wrap.addWidget(self.nav, 1)
+        lay.addLayout(nav_wrap)
 
         self.stack = QStackedWidget()
         lay.addWidget(self.stack, 1)
+        outer.addLayout(lay, 1)
 
         # بناء كل الصفحات مباشرة من أصنافها المستوردة ثابتاً — لا تحميل ديناميكي
         self.pages = {}  # title -> widget
@@ -297,22 +316,26 @@ class MainWindow(QMainWindow):
     def _build_toolbar(self):
         tb = QToolBar("الأدوات الرئيسية", self)
         tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        tb.setIconSize(QSize(32, 32))
+        tb.setMovable(False)
         self.addToolBar(tb)
         items = [
-            ("بطاقة صنف  F12", "بطاقة صنف"),
+            ("بطاقة صنف", "بطاقة صنف"),
             ("مشتريات  F1", "المشتريات"),
             ("مبيعات  F2", "نقطة بيع"),
             ("نقطة بيع  F3", "نقطة بيع"),
-            ("معاملات الاستيراد", "المشتريات"),
+            ("الاستيراد", "المشتريات"),
             ("بطاقة عميل", "بطاقة عميل"),
             ("المصروفات", "الصندوق والمصروفات"),
             ("الأصول", "الأصول"),
             ("بطاقة موظف", "الموظفون"),
-            ("حركة المصاريف", "الصندوق والمصروفات"),
-            ("التقرير العام", "الشاشة الرئيسية"),
-            ("كشوفات مبيعات", "التقارير"),
+            ("المصاريف", "الصندوق والمصروفات"),
+            ("التقرير", "الشاشة الرئيسية"),
+            ("كشوفات", "التقارير"),
         ]
-        for label, title in items:
+        for i, (label, title) in enumerate(items):
+            if i in (4, 8):
+                tb.addSeparator()
             act = QAction(label, self)
             act.triggered.connect(lambda _c, t=title: self.show_page(t))
             tb.addAction(act)

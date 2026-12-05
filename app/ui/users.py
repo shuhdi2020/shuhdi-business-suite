@@ -25,7 +25,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm
+    from .theme import has_perm, section_label
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -36,6 +36,10 @@ except ImportError:
         if "*" in perms or perm in perms:
             return True
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+    def section_label(text):
+        from PySide6.QtWidgets import QLabel
+        return QLabel(text)
 
 try:
     from ..config import COLORS
@@ -168,37 +172,32 @@ class UsersWidget(QWidget):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         title = QLabel("إدارة المستخدمين والأدوار")
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
 
-        bar = QHBoxLayout()
-        self.add_btn = QPushButton("إضافة مستخدم")
-        self.add_btn.clicked.connect(self._on_add)
-        bar.addWidget(self.add_btn)
-        self.edit_btn = QPushButton("تعديل المستخدم المحدد")
-        self.edit_btn.clicked.connect(self._on_edit)
-        bar.addWidget(self.edit_btn)
-        self.toggle_btn = QPushButton("تعطيل / تفعيل")
-        self.toggle_btn.clicked.connect(self._on_toggle)
-        bar.addWidget(self.toggle_btn)
-        self.pw_btn = QPushButton("تغيير كلمة المرور")
-        self.pw_btn.clicked.connect(self._on_change_password)
-        bar.addWidget(self.pw_btn)
-        self.role_btn = QPushButton("تعديل صلاحيات دور")
-        self.role_btn.clicked.connect(self._on_edit_role)
-        bar.addWidget(self.role_btn)
-        self.add_role_btn = QPushButton("إضافة دور")
-        self.add_role_btn.clicked.connect(self._on_add_role)
-        bar.addWidget(self.add_role_btn)
-        self.rename_role_btn = QPushButton("إعادة تسمية دور")
-        self.rename_role_btn.clicked.connect(self._on_rename_role)
-        bar.addWidget(self.rename_role_btn)
-        self.del_role_btn = QPushButton("حذف دور")
-        self.del_role_btn.clicked.connect(self._on_delete_role)
-        bar.addWidget(self.del_role_btn)
-        bar.addStretch()
-        layout.addLayout(bar)
+        # صفان من الأزرار (4 + 4) حتى لا تتزاحم في صف واحد
+        btn_defs = [
+            ("add_btn", "إضافة مستخدم", self._on_add),
+            ("edit_btn", "تعديل المستخدم المحدد", self._on_edit),
+            ("toggle_btn", "تعطيل / تفعيل", self._on_toggle),
+            ("pw_btn", "تغيير كلمة المرور", self._on_change_password),
+            ("role_btn", "تعديل صلاحيات دور", self._on_edit_role),
+            ("add_role_btn", "إضافة دور", self._on_add_role),
+            ("rename_role_btn", "إعادة تسمية دور", self._on_rename_role),
+            ("del_role_btn", "حذف دور", self._on_delete_role),
+        ]
+        for start in (0, 4):
+            bar = QHBoxLayout()
+            for attr, label, slot in btn_defs[start:start + 4]:
+                b = QPushButton(label)
+                b.clicked.connect(slot)
+                setattr(self, attr, b)
+                bar.addWidget(b)
+            bar.addStretch()
+            layout.addLayout(bar)
 
         self.users_table = QTableWidget()
         self.users_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -207,7 +206,7 @@ class UsersWidget(QWidget):
             ["اسم المستخدم", "الاسم الكامل", "الدور", "الحالة", "تاريخ الإنشاء"])
         layout.addWidget(self.users_table)
 
-        layout.addWidget(QLabel("سجل العمليات (للعرض فقط — أحدث 500 عملية):"))
+        layout.addWidget(section_label("سجل العمليات (للعرض فقط — أحدث 500 عملية):"))
         filter_bar = QHBoxLayout()
         self.audit_filter = QLineEdit()
         self.audit_filter.setPlaceholderText("تصفية سجل العمليات…")

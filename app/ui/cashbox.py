@@ -22,7 +22,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm
+    from .theme import has_perm, align_numbers
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -33,6 +33,9 @@ except ImportError:
         if "*" in perms or perm in perms:
             return True
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+    def align_numbers(table, cols):
+        pass
 
 try:
     from ..config import COLORS, BASE_CURRENCY
@@ -93,6 +96,8 @@ class CashboxWidget(QWidget):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         title = QLabel("الصندوق")
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
@@ -195,6 +200,7 @@ class CashboxWidget(QWidget):
             for j, v in enumerate([b["name"], b["currency"], _fmt(b["opening_balance"]), _fmt(b["balance"])]):
                 self.boxes_table.setItem(i, j, QTableWidgetItem(str(v)))
         self.boxes_table.resizeColumnsToContents()
+        align_numbers(self.boxes_table, (2, 3))
         vouchers = self.con.execute("SELECT * FROM vouchers ORDER BY id DESC LIMIT 200").fetchall()
         self.vouchers_table.setRowCount(len(vouchers))
         for i, v in enumerate(vouchers):
@@ -203,6 +209,7 @@ class CashboxWidget(QWidget):
                                      v["date"], v["note"] or ""]):
                 self.vouchers_table.setItem(i, j, QTableWidgetItem(str(val)))
         self.vouchers_table.resizeColumnsToContents()
+        align_numbers(self.vouchers_table, (2,))
         shifts = self.con.execute(
             """SELECT s.*, b.name AS box_name FROM shifts s
                LEFT JOIN cashboxes b ON b.id=s.cashbox_id ORDER BY s.id DESC""").fetchall()
@@ -214,6 +221,7 @@ class CashboxWidget(QWidget):
                                      _fmt(s["diff"]) if s["diff"] is not None else "—"]):
                 self.shifts_table.setItem(i, j, QTableWidgetItem(str(val)))
         self.shifts_table.resizeColumnsToContents()
+        align_numbers(self.shifts_table, (4, 5, 6))
         self._load_movements()
 
     def _selected_cashbox_id(self):
@@ -235,6 +243,7 @@ class CashboxWidget(QWidget):
                                      _fmt(r[3]), r[4] or "", r[5]]):
                 self.moves_table.setItem(i, j, QTableWidgetItem(str(val)))
         self.moves_table.resizeColumnsToContents()
+        align_numbers(self.moves_table, (3,))
 
     # ---------- عمليات ----------
     def _on_add_cashbox(self):

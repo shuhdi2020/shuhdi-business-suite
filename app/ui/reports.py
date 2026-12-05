@@ -18,7 +18,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm
+    from .theme import has_perm, align_numbers
 except ImportError:
     def has_perm(user, perm):
         """بديل محلي: المدير لديه كل الصلاحيات، وغيره حسب قائمة permissions في قاموس المستخدم."""
@@ -32,6 +32,9 @@ except ImportError:
         if perm in perms:
             return True
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
+
+    def align_numbers(table, cols):
+        pass
 
 try:
     from ..config import COLORS, BASE_CURRENCY
@@ -89,6 +92,8 @@ class ReportsWidget(QWidget):
     # ---------- بناء الواجهة ----------
     def _build_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         title = QLabel("التقارير")
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
@@ -339,6 +344,10 @@ class ReportsWidget(QWidget):
             for j, value in enumerate(row):
                 self.table.setItem(i, j, QTableWidgetItem(str(value)))
         self.table.resizeColumnsToContents()
+        # محاذاة أعمدة الأرقام إلى اليمين (كل الأعمدة بعد العمودين الأولين في
+        # معظم التقارير أرقام؛ وجداول البنود يُحاذى فيها عمود المبلغ فقط).
+        if self._headers:
+            align_numbers(self.table, tuple(range(1, len(self._headers))))
 
     def _apply_filter(self, text):
         text = (text or "").strip()
