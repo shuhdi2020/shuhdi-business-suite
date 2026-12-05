@@ -4,7 +4,8 @@
   المعاملات المالية | التقارير | القوائم | الصلاحيات | الحاسبة | بنود العمل |
   حول | خدمات الصيانة | خروج
 - شريط أدوات بأيقونات كبيرة مع مفاتيح اختصار (F1…F12).
-- قائمة جانبية للصفحات + صفحات مكدسة.
+- بلا شريط جانبي (الفيديو بلا شريط جانبي): نوافذ بعرض كامل + شريط عنوان كحلي
+  باسم النافذة الحالية + صفحات مكدسة يُنتقل بينها من القوائم والأيقونات.
 
 قاعدة صارمة (درس خطأ v1.0.0 في الإصدار السابق): كل وحدات الصفحات مستوردة هنا
 استيراداً ثابتاً بأسمائها، وتُبنى الصفحات مباشرة من أصنافها — لا يوجد
@@ -22,7 +23,7 @@ from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QAction
 from ..config import COLORS, data_dir, VERSION
 from ..database import get_setting
-from .theme import has_perm, load_permissions
+from .theme import has_perm, load_permissions, toolbar_icon
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
@@ -150,30 +151,22 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        # الشريطان الأزرقان الداكنان أعلى الشاشة كما في الفيديو
-        strip = QFrame()
-        strip.setFixedHeight(10)
-        strip.setStyleSheet(f"background: {COLORS['navy']}; border: none;")
-        outer.addWidget(strip)
+        # شريط عنوان كحلي باسم النافذة الحالية (كما في نوافذ الفيديو) — بلا شريط جانبي
+        self.title_bar = QLabel(self._order[0] if hasattr(self, "_order") else "")
+        self.title_bar.setStyleSheet(
+            f"background: {COLORS['navy']}; color: white; font-size: 16px; "
+            "font-weight: bold; padding: 6px 12px;")
+        outer.addWidget(self.title_bar)
 
-        lay = QHBoxLayout()
-        lay.setContentsMargins(6, 6, 6, 6)
-        lay.setSpacing(8)
-        nav_wrap = QVBoxLayout()
-        nav_wrap.setContentsMargins(0, 0, 0, 0)
-        nav_wrap.setSpacing(4)
-        nav_title = QLabel("القائمة الرئيسية")
-        nav_title.setObjectName("section")
-        nav_wrap.addWidget(nav_title)
-        self.nav = QListWidget()
+        # القائمة الجانبية القديمة أُزيلت من العرض (الفيديو بلا شريط جانبي)؛
+        # تبقى QListWidget مخفية لتوافق التنقل والاختبارات (setCurrentRow ما زال يعمل).
+        self.nav = QListWidget(self)
         self.nav.setFixedWidth(200)
         self.nav.currentRowChanged.connect(self._switch)
-        nav_wrap.addWidget(self.nav, 1)
-        lay.addLayout(nav_wrap)
+        self.nav.hide()
 
         self.stack = QStackedWidget()
-        lay.addWidget(self.stack, 1)
-        outer.addLayout(lay, 1)
+        outer.addWidget(self.stack, 1)
 
         # بناء كل الصفحات مباشرة من أصنافها المستوردة ثابتاً — لا تحميل ديناميكي
         self.pages = {}  # title -> widget
@@ -316,27 +309,27 @@ class MainWindow(QMainWindow):
     def _build_toolbar(self):
         tb = QToolBar("الأدوات الرئيسية", self)
         tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        tb.setIconSize(QSize(32, 32))
+        tb.setIconSize(QSize(36, 36))
         tb.setMovable(False)
         self.addToolBar(tb)
         items = [
-            ("بطاقة صنف", "بطاقة صنف"),
-            ("مشتريات  F1", "المشتريات"),
-            ("مبيعات  F2", "نقطة بيع"),
-            ("نقطة بيع  F3", "نقطة بيع"),
-            ("الاستيراد", "المشتريات"),
-            ("بطاقة عميل", "بطاقة عميل"),
-            ("المصروفات", "الصندوق والمصروفات"),
-            ("الأصول", "الأصول"),
-            ("بطاقة موظف", "الموظفون"),
-            ("المصاريف", "الصندوق والمصروفات"),
-            ("التقرير", "الشاشة الرئيسية"),
-            ("كشوفات", "التقارير"),
+            ("بطاقة صنف", "بطاقة صنف", "cube"),
+            ("مشتريات  F1", "المشتريات", "cart"),
+            ("مبيعات  F2", "نقطة بيع", "receipt"),
+            ("نقطة بيع  F3", "نقطة بيع", "register"),
+            ("الاستيراد", "المشتريات", "import"),
+            ("بطاقة عميل", "بطاقة عميل", "person"),
+            ("المصروفات", "الصندوق والمصروفات", "banknote"),
+            ("الأصول", "الأصول", "building"),
+            ("بطاقة موظف", "الموظفون", "employee"),
+            ("المصاريف", "الصندوق والمصروفات", "coins"),
+            ("التقرير", "الشاشة الرئيسية", "chart"),
+            ("كشوفات", "التقارير", "document"),
         ]
-        for i, (label, title) in enumerate(items):
+        for i, (label, title, kind) in enumerate(items):
             if i in (4, 8):
                 tb.addSeparator()
-            act = QAction(label, self)
+            act = QAction(toolbar_icon(kind, size=40), label, self)
             act.triggered.connect(lambda _c, t=title: self.show_page(t))
             tb.addAction(act)
 
@@ -350,6 +343,7 @@ class MainWindow(QMainWindow):
         if row < 0 or row >= len(self._order):
             return
         self.stack.setCurrentIndex(row)
+        self.title_bar.setText(self._order[row])
         page = self.pages[self._order[row]]
         if hasattr(page, "refresh"):
             try:

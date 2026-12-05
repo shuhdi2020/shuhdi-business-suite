@@ -28,7 +28,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, section_label
+    from .theme import has_perm, section_label, fit_table
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -43,6 +43,9 @@ except ImportError:
     def section_label(text):
         from PySide6.QtWidgets import QLabel
         return QLabel(text)
+
+    def fit_table(table, stretch_col=None):
+        pass
 
 try:
     from ..config import COLORS, BASE_CURRENCY, db_path, backup_dir
@@ -218,7 +221,7 @@ class SettingsWidget(QWidget):
             for j, v in enumerate([c["code"], c["name"] or "",
                                    str(rate["rate"]) if rate else ("1" if c["is_base"] else "—")]):
                 self.currencies_table.setItem(i, j, QTableWidgetItem(str(v)))
-        self.currencies_table.resizeColumnsToContents()
+        fit_table(self.currencies_table, 1)
         printers = [""] + available_printers()
         for combo, key in ((self.thermal_printer, "thermal_printer"), (self.a4_printer, "a4_printer")):
             combo.clear()

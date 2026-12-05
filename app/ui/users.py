@@ -25,7 +25,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, section_label
+    from .theme import has_perm, section_label, fit_table
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -40,6 +40,9 @@ except ImportError:
     def section_label(text):
         from PySide6.QtWidgets import QLabel
         return QLabel(text)
+
+    def fit_table(table, stretch_col=None):
+        pass
 
 try:
     from ..config import COLORS
@@ -245,7 +248,7 @@ class UsersWidget(QWidget):
             for j, v in enumerate([r["username"], r["full_name"] or "", r["role"],
                                    "مفعّل" if r["active"] else "معطّل", r["created_at"] or ""]):
                 self.users_table.setItem(i, j, QTableWidgetItem(str(v)))
-        self.users_table.resizeColumnsToContents()
+        fit_table(self.users_table, 1)
         self._load_audit()
 
     def _load_audit(self, _text=None):
@@ -260,7 +263,7 @@ class UsersWidget(QWidget):
         for i, r in enumerate(rows):
             for j, v in enumerate([r[0], r[1], r[2], r[3], r[4] if r[4] is not None else "", r[5] or ""]):
                 self.audit_table.setItem(i, j, QTableWidgetItem(str(v)))
-        self.audit_table.resizeColumnsToContents()
+        fit_table(self.audit_table, 5)
 
     def _selected_user_row(self):
         items = self.users_table.selectedItems()

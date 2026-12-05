@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDoubleSpinBox, QDateEdit)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_asset
-from .theme import fmt_money, align_numbers
+from .theme import fmt_money, align_numbers, fit_table
 
 
 class AssetDialog(QDialog):
@@ -114,6 +114,7 @@ class AssetsPage(QWidget):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (4, 5))
+        fit_table(self.table, 0)
         self.total_label.setText(f"إجمالي القيمة الحالية: {fmt_money(total)}")
 
     def _selected_id(self):

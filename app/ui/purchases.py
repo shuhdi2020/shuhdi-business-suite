@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QInputDialog)
 from PySide6.QtCore import Qt
 from ..services import create_purchase
-from .theme import fmt_money, section_label, align_numbers
+from .theme import fmt_money, section_label, align_numbers, fit_table
 
 
 class PurchasesPage(QWidget):
@@ -91,6 +91,9 @@ class PurchasesPage(QWidget):
         align_numbers(self.results, (2, 3))
         align_numbers(self.table, (1, 2, 3))
         align_numbers(self.hist, (3, 4))
+        fit_table(self.results, 0)
+        fit_table(self.table, 0)
+        fit_table(self.hist, 2)
 
     def _search(self):
         q = self.search.text().strip()

@@ -5,7 +5,7 @@ import csv
 try:
     from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                    QDateEdit, QLineEdit, QPushButton, QTableWidget,
-                                   QTableWidgetItem, QMessageBox, QFileDialog)
+                                   QTableWidgetItem, QMessageBox, QFileDialog, QTabWidget)
     from PySide6.QtCore import Qt, QDate
     QT_AVAILABLE = True
 except ImportError:
@@ -18,7 +18,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, align_numbers
+    from .theme import has_perm, align_numbers, fit_table
 except ImportError:
     def has_perm(user, perm):
         """بديل محلي: المدير لديه كل الصلاحيات، وغيره حسب قائمة permissions في قاموس المستخدم."""
@@ -36,18 +36,23 @@ except ImportError:
     def align_numbers(table, cols):
         pass
 
+    def fit_table(table, stretch_col=None):
+        pass
+
 try:
     from ..config import COLORS, BASE_CURRENCY
     from ..database import init_db, get_setting
     from ..services import profit
     from ..models.accounting import trial_balance
     from .printing import table_html, print_html
+    from .dashboard import SummaryPanel
 except ImportError:
     from app.config import COLORS, BASE_CURRENCY
     from app.database import init_db, get_setting
     from app.services import profit
     from app.models.accounting import trial_balance
     from app.ui.printing import table_html, print_html
+    from app.ui.dashboard import SummaryPanel
 
 
 def _fmt(value, currency=BASE_CURRENCY):
@@ -98,6 +103,13 @@ class ReportsWidget(QWidget):
         title.setStyleSheet(f"font-size:18px;font-weight:bold;color:{COLORS['navy']};")
         layout.addWidget(title)
 
+        # تبويب التقارير + تبويب «ملخص اليوم» (لوحة التحليلات التي كانت في الرئيسية)
+        tabs = QTabWidget()
+        reports_tab = QWidget()
+        rlay = QVBoxLayout(reports_tab)
+        rlay.setContentsMargins(10, 8, 10, 8)
+        rlay.setSpacing(8)
+
         controls = QHBoxLayout()
         controls.addWidget(QLabel("التقرير:"))
         self.report_combo = QComboBox()
@@ -130,14 +142,19 @@ class ReportsWidget(QWidget):
         self.csv_btn = QPushButton("تصدير CSV")
         self.csv_btn.clicked.connect(self._on_export_csv)
         controls.addWidget(self.csv_btn)
-        layout.addLayout(controls)
+        rlay.addLayout(controls)
 
         self.summary_label = QLabel("")
         self.summary_label.setStyleSheet(f"color:{COLORS['muted']};")
-        layout.addWidget(self.summary_label)
+        rlay.addWidget(self.summary_label)
         self.table = QTableWidget()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        layout.addWidget(self.table)
+        rlay.addWidget(self.table)
+
+        self.summary = SummaryPanel(self.con, self.user)
+        tabs.addTab(reports_tab, "التقارير")
+        tabs.addTab(self.summary, "ملخص اليوم")
+        layout.addWidget(tabs)
 
     # ---------- واجهة عامة ----------
     def set_user(self, user):
@@ -148,6 +165,8 @@ class ReportsWidget(QWidget):
             if row:
                 import json
                 self.user["permissions"] = json.loads(row["permissions"])
+        if hasattr(self, "summary"):
+            self.summary.set_user(self.user)
         self.refresh()
 
     def refresh(self):
@@ -172,6 +191,8 @@ class ReportsWidget(QWidget):
         self._headers, self._rows, self._totals = headers, rows, totals
         self._fill_table(rows)
         self.summary_label.setText(" | ".join(f"{k}: {v}" for k, v in totals.items()))
+        if hasattr(self, "summary"):
+            self.summary.refresh()
 
     # ---------- توليد التقارير ----------
     def _run_report(self, key, start, end):
@@ -343,7 +364,7 @@ class ReportsWidget(QWidget):
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 self.table.setItem(i, j, QTableWidgetItem(str(value)))
-        self.table.resizeColumnsToContents()
+        fit_table(self.table, 2)
         # محاذاة أعمدة الأرقام إلى اليمين (كل الأعمدة بعد العمودين الأولين في
         # معظم التقارير أرقام؛ وجداول البنود يُحاذى فيها عمود المبلغ فقط).
         if self._headers:

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDoubleSpinBox, QDateEdit, QCheckBox)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_employee
-from .theme import fmt_money, align_numbers
+from .theme import fmt_money, align_numbers, fit_table
 
 
 class EmployeeDialog(QDialog):
@@ -115,6 +115,7 @@ class EmployeesPage(QWidget):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (3,))
+        fit_table(self.table, 0)
         self.total_label.setText(f"إجمالي رواتب النشطين: {fmt_money(total)}")
 
     def _selected_id(self):

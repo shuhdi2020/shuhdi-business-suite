@@ -22,7 +22,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, align_numbers
+    from .theme import has_perm, align_numbers, fit_table
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -35,6 +35,9 @@ except ImportError:
         return any(p.endswith(".*") and perm.startswith(p[:-2]) for p in perms)
 
     def align_numbers(table, cols):
+        pass
+
+    def fit_table(table, stretch_col=None):
         pass
 
 try:
@@ -199,7 +202,7 @@ class CashboxWidget(QWidget):
         for i, b in enumerate(boxes):
             for j, v in enumerate([b["name"], b["currency"], _fmt(b["opening_balance"]), _fmt(b["balance"])]):
                 self.boxes_table.setItem(i, j, QTableWidgetItem(str(v)))
-        self.boxes_table.resizeColumnsToContents()
+        fit_table(self.boxes_table, 0)
         align_numbers(self.boxes_table, (2, 3))
         vouchers = self.con.execute("SELECT * FROM vouchers ORDER BY id DESC LIMIT 200").fetchall()
         self.vouchers_table.setRowCount(len(vouchers))
@@ -208,7 +211,7 @@ class CashboxWidget(QWidget):
             for j, val in enumerate([v["number"], kind, _fmt(v["amount"]), v["party"] or "",
                                      v["date"], v["note"] or ""]):
                 self.vouchers_table.setItem(i, j, QTableWidgetItem(str(val)))
-        self.vouchers_table.resizeColumnsToContents()
+        fit_table(self.vouchers_table, 5)
         align_numbers(self.vouchers_table, (2,))
         shifts = self.con.execute(
             """SELECT s.*, b.name AS box_name FROM shifts s
@@ -220,7 +223,7 @@ class CashboxWidget(QWidget):
                                      _fmt(s["actual_cash"]) if s["actual_cash"] is not None else "—",
                                      _fmt(s["diff"]) if s["diff"] is not None else "—"]):
                 self.shifts_table.setItem(i, j, QTableWidgetItem(str(val)))
-        self.shifts_table.resizeColumnsToContents()
+        fit_table(self.shifts_table, 1)
         align_numbers(self.shifts_table, (4, 5, 6))
         self._load_movements()
 
@@ -242,7 +245,7 @@ class CashboxWidget(QWidget):
             for j, val in enumerate([r[0], "وارد" if r[1] == "in" else "صادر", r[2],
                                      _fmt(r[3]), r[4] or "", r[5]]):
                 self.moves_table.setItem(i, j, QTableWidgetItem(str(val)))
-        self.moves_table.resizeColumnsToContents()
+        fit_table(self.moves_table, 4)
         align_numbers(self.moves_table, (3,))
 
     # ---------- عمليات ----------

@@ -12,12 +12,12 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
                                QTextBrowser, QDialog, QInputDialog, QGridLayout, QScrollArea,
-                               QCompleter, QDialogButtonBox, QFormLayout, QGroupBox)
+                               QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
 from ..services import create_sale, record_return
 from ..database import get_setting, set_setting
-from .theme import has_perm, fmt_money, align_numbers
+from .theme import has_perm, fmt_money, align_numbers, page_icon_button, fit_table
 from .printing import invoice_html, print_html
 
 CREDIT_CONFIRM_MSG = ("عفواً.. المدفوع لا يساوي إجمالي الفاتورة. "
@@ -86,36 +86,35 @@ class POSPage(QWidget):
 
     # ---------- الواجهة ----------
     def _build_ui(self):
-        lay = QVBoxLayout(self)
+        # المحتوى داخل منطقة تمرير حتى لا يُقصّ على الشاشات القصيرة
+        content = QWidget()
+        lay = QVBoxLayout(content)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
         title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
 
-        # شريط أدوات دلفي — صفان حتى لا تتزاحم الأزرار
+        # شريط أدوات دلفي — صف أيقونات واحد (أيقونة + تسمية + اختصار) كما في الفيديو
         self._tb_btns = {}
-        for row_labels in [
-            [("ف جديدة  F8", self._new_invoice),
-             ("ع الحساب  Ctrl+Q", self._on_account),
-             ("فواتير معلقة  F9", self._held_dialog),
-             ("تعديل السعر  F2", self._edit_price),
-             ("تعديل كمية  F3", self._edit_qty),
-             ("إدخال الكمية  F6", self._edit_qty)],
-            [("حذف صنف  F12", self._delete_line),
-             ("تحديث  Ctrl+R", self.refresh),
-             ("الطباعات  F11", self._reprint_last),
-             ("البطاقة  F10", self._show_customer_card),
-             ("ترحيل فاتورة  F5", self._confirm),
-             ("طباعة  F1", self._reprint_last)],
+        tb = QHBoxLayout()
+        for label, slot, kind in [
+            ("ف جديدة  F8", self._new_invoice, "plus"),
+            ("ع الحساب  Ctrl+Q", self._on_account, "person"),
+            ("فواتير معلقة  F9", self._held_dialog, "clock"),
+            ("تعديل السعر  F2", self._edit_price, "tag"),
+            ("تعديل كمية  F3", self._edit_qty, "pencil"),
+            ("إدخال الكمية  F6", self._edit_qty, "dots"),
+            ("حذف صنف  F12", self._delete_line, "trash"),
+            ("تحديث  Ctrl+R", self.refresh, "refresh"),
+            ("الطباعات  F11", self._reprint_last, "document"),
+            ("البطاقة  F10", self._show_customer_card, "idcard"),
+            ("ترحيل فاتورة  F5", self._confirm, "check"),
+            ("طباعة  F1", self._reprint_last, "printer"),
         ]:
-            tb = QHBoxLayout()
-            for label, slot in row_labels:
-                b = QPushButton(label)
-                b.setStyleSheet("font-size: 12px; padding: 7px 10px;")
-                b.clicked.connect(slot)
-                self._tb_btns[label] = b
-                tb.addWidget(b)
-            tb.addStretch()
-            lay.addLayout(tb)
+            b = page_icon_button(label, kind, slot)
+            self._tb_btns[label] = b
+            tb.addWidget(b)
+        tb.addStretch()
+        lay.addLayout(tb)
 
         # رأس الفاتورة — صندوق منظم
         head_box = QGroupBox("بيانات الفاتورة")
@@ -150,6 +149,7 @@ class POSPage(QWidget):
 
         # جدول أصناف الفاتورة (أعمدة دلفي التسعة)
         self.lines_table = QTableWidget(0, 9)
+        self.lines_table.setMinimumHeight(180)
         self.lines_table.setHorizontalHeaderLabels(
             ["رقم الصنف", "الوصف", "رقم الكود D", "ك بالقطعة", "سعر القطعة",
              "ك بالصندوق", "سعر صندوق", "القيمة", "العبوة"])
@@ -166,43 +166,58 @@ class POSPage(QWidget):
         scroll.setWidget(grid_wrap)
         mid.addWidget(scroll, 2)
 
-        totals_box = QGroupBox("الإجماليات")
+        # لوحة أرقام كبيرة (كما في الفيديو): الإجمالي أصفر على أزرق، المدفوع أخضر، المتبقي أزرق
+        totals_box = QFrame()
+        totals_box.setObjectName("totalsPanel")
+        totals_box.setStyleSheet(
+            "QFrame#totalsPanel { background: white; border: 1px solid #1F5FA8; border-radius: 4px; }")
         totals = QVBoxLayout(totals_box)
-        totals.setSpacing(8)
+        totals.setSpacing(6)
         self.discount = QDoubleSpinBox()
         self.discount.setRange(0, 10**9); self.discount.setDecimals(3); self.discount.setPrefix("خصم: ")
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
         self.total_big = QLabel("الإجمالي النهائي: 0.000")
-        self.total_big.setStyleSheet("font-size: 24px; font-weight: bold; color: #1A2733; background: #E3C565; padding: 10px; border-radius: 3px;")
+        self.total_big.setStyleSheet("font-size: 24px; font-weight: bold; color: #FFD34D; background: #1F5FA8; padding: 6px; border-radius: 3px;")
         totals.addWidget(self.total_big)
         self.paid = QDoubleSpinBox()
         self.paid.setRange(0, 10**9); self.paid.setDecimals(3); self.paid.setPrefix("المدفوع: ")
+        self.paid.setStyleSheet("font-size: 20px; font-weight: bold; color: #1E8E5A; background: #E6F4EA; border: 2px solid #1E8E5A;")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
         self.remain_label = QLabel("المتبقي: 0.000")
-        self.remain_label.setStyleSheet("font-size: 20px; font-weight: bold; color: #1F5FA8;")
+        self.remain_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #1F5FA8; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
         quick = QHBoxLayout()
         for amt in (750, 500, 250, 0):
             b = QPushButton(str(amt) if amt else "000")
             b.clicked.connect(lambda _c, a=amt: self.paid.setValue(a))
             quick.addWidget(b)
-        totals.addLayout(quick)
-        b_pad = QPushButton("لوحة مفاتيح  F4")
+        b_pad = QPushButton("مفاتيح  F4")
         b_pad.clicked.connect(self._keypad_paid)
-        totals.addWidget(b_pad)
+        quick.addWidget(b_pad)
+        totals.addLayout(quick)
+        actions = QHBoxLayout()
         b_post = QPushButton("ترحيل فاتورة  F5")
         b_post.setObjectName("gold")
         b_post.clicked.connect(self._confirm)
-        totals.addWidget(b_post)
+        actions.addWidget(b_post)
         b_ret = QPushButton("نقطة ترجيع (مرتجع)")
         b_ret.setObjectName("ghost")
         b_ret.clicked.connect(self.open_return_dialog)
-        totals.addWidget(b_ret)
+        actions.addWidget(b_ret)
+        totals.addLayout(actions)
         totals.addStretch()
         mid.addWidget(totals_box, 1)
         lay.addLayout(mid)
+
+        scroll = QScrollArea()
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        page_lay = QVBoxLayout(self)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        page_lay.addWidget(scroll)
 
     def _build_shortcuts(self):
         def sc(key, fn):
@@ -245,7 +260,7 @@ class POSPage(QWidget):
             b = QPushButton(f"{i:02d}\n{r['name']}\n{float(r['sale_price']):,.3f}")
             b.setMinimumSize(110, 64)
             b.clicked.connect(lambda _c, row=dict(r): self._add_to_cart(row))
-            self.grid.addWidget(b, i // 4, i % 4)
+            self.grid.addWidget(b, i // 5, i % 5)
 
     # ---------- السلة ----------
     def _price_for_customer(self, product):
@@ -301,6 +316,7 @@ class POSPage(QWidget):
             for j, v in enumerate(vals):
                 self.lines_table.setItem(i, j, QTableWidgetItem(v))
         align_numbers(self.lines_table, (3, 4, 5, 6, 7))
+        fit_table(self.lines_table, 1)
         self._recalc()
 
     def _totals(self):

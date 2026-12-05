@@ -25,7 +25,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, section_label, align_numbers
+    from .theme import has_perm, section_label, align_numbers, fit_table
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -42,6 +42,9 @@ except ImportError:
         return QLabel(text)
 
     def align_numbers(table, cols):
+        pass
+
+    def fit_table(table, stretch_col=None):
         pass
 
 try:
@@ -180,7 +183,7 @@ class CountsWidget(QWidget):
         self.counts_table.setHorizontalHeaderLabels(
             ["رقم الجرد", "النوع", "تاريخ البداية", "تاريخ النهاية", "الحالة", "المنشئ"])
         self.counts_table.setMaximumHeight(260)
-        self.counts_table.resizeColumnsToContents()
+        fit_table(self.counts_table, 5)
         self.counts_table.itemSelectionChanged.connect(self._on_count_selected)
         layout.addWidget(self.counts_table)
 
@@ -190,7 +193,7 @@ class CountsWidget(QWidget):
         self.lines_table.setHorizontalHeaderLabels(
             ["الصنف", "الكمية الدفترية (مجمّدة)", "الكمية الفعلية", "الفرق", "قيمة الفرق", "متوسط التكلفة"])
         self.lines_table.setMaximumHeight(300)
-        self.lines_table.resizeColumnsToContents()
+        fit_table(self.lines_table, 0)
         self.lines_table.cellChanged.connect(self._on_actual_edited)
         layout.addWidget(self.lines_table)
         self.summary_label = QLabel("")
@@ -216,7 +219,7 @@ class CountsWidget(QWidget):
             for j, v in enumerate([r["number"], r["kind"], r["start_date"] or "",
                                    r["end_date"] or "", r["status"], r["creator"]]):
                 self.counts_table.setItem(i, j, QTableWidgetItem(str(v)))
-        self.counts_table.resizeColumnsToContents()
+        fit_table(self.counts_table, 5)
         if self.current_count_id:
             self._load_lines(self.current_count_id)
 
@@ -285,7 +288,7 @@ class CountsWidget(QWidget):
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.lines_table.setItem(i, j, item)
         self.lines_table.blockSignals(False)
-        self.lines_table.resizeColumnsToContents()
+        fit_table(self.lines_table, 0)
         align_numbers(self.lines_table, (1, 2, 3, 4, 5))
         self._update_summary()
 

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDialog, QFormLayout, QTabWidget)
 from PySide6.QtCore import Qt
 from ..services import create_product
-from .theme import fmt_money, section_label, align_numbers
+from .theme import fmt_money, section_label, align_numbers, fit_table
 
 
 class ProductDialog(QDialog):
@@ -92,7 +92,7 @@ class InventoryPage(QWidget):
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["الصنف", "الباركود", "التصنيف", "سعر الشراء", "سعر البيع", "الكمية", "حد إعادة الطلب"])
         self.table.setMaximumHeight(380)
-        self.table.resizeColumnsToContents()
+        fit_table(self.table, 0)
         self.table.itemSelectionChanged.connect(self._show_movements)
         lay.addWidget(self.table)
 
@@ -100,7 +100,7 @@ class InventoryPage(QWidget):
         self.mov = QTableWidget(0, 5)
         self.mov.setHorizontalHeaderLabels(["التاريخ", "نوع الحركة", "التغير", "التكلفة", "المرجع"])
         self.mov.setMaximumHeight(220)
-        self.mov.resizeColumnsToContents()
+        fit_table(self.mov, 4)
         lay.addWidget(self.mov)
         self.refresh()
 
@@ -135,6 +135,8 @@ class InventoryPage(QWidget):
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (3, 4, 5, 6))
         align_numbers(self.mov, (2, 3))
+        fit_table(self.table, 0)
+        fit_table(self.mov, 4)
 
     def _selected_id(self):
         row = self.table.currentRow()
@@ -177,3 +179,4 @@ class InventoryPage(QWidget):
             for j, v in enumerate([r["created_at"], r["ref_type"] or "", str(r["qty_change"]), fmt_money(r["cost"]), str(r["ref_id"] or "")]):
                 self.mov.setItem(i, j, QTableWidgetItem(str(v)))
         align_numbers(self.mov, (2, 3))
+        fit_table(self.mov, 4)

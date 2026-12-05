@@ -75,14 +75,14 @@ def apply_theme(app):
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
-    QMenuBar {{ background: {c['navy']}; color: white; font-size: 13px; font-weight: bold; padding: 2px 4px; }}
-    QMenuBar::item {{ background: transparent; color: white; padding: 6px 12px; }}
+    QMenuBar {{ background: {c['navy']}; color: white; font-size: 12px; font-weight: bold; padding: 2px 4px; }}
+    QMenuBar::item {{ background: transparent; color: white; padding: 5px 8px; }}
     QMenuBar::item:selected {{ background: {c['royal']}; }}
     QMenuBar::item:pressed {{ background: {c['royal_dark']}; }}
     QMenu {{ background: white; color: {c['text']}; border: 1px solid {c['grey']}; padding: 2px; }}
     QMenu::item {{ padding: 6px 28px 6px 12px; }}
     QMenu::item:selected {{ background: {c['royal']}; color: white; }}
-    QToolBar {{ background: {c['grey']}; border-bottom: 1px solid #AEB8C2; spacing: 4px; padding: 4px; }}
+    QToolBar {{ background: {c['navy']}; border-bottom: 1px solid {c['royal_dark']}; spacing: 4px; padding: 4px; }}
     QToolButton {{ background: white; color: {c['royal_dark']}; border: 1px solid #AEB8C2; border-radius: 3px; font-weight: bold; font-size: 11px; min-width: 80px; min-height: 56px; padding: 4px 6px; }}
     QToolButton:hover {{ background: {c['select_blue']}; }}
     QToolButton:pressed {{ background: {c['royal']}; color: white; }}
@@ -159,9 +159,252 @@ def align_numbers(table, cols):
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
 
+def fit_table(table, stretch_col=None):
+    """يضبط عرض الأعمدة على المحتوى، ويمدّ عمود الاسم/البيان (الأعرض، أو المحدد)
+    ليملأ عرض الجدول — كما في جداول الفيديو التي تملأ النافذة."""
+    from PySide6.QtWidgets import QHeaderView
+    n = table.columnCount()
+    if n == 0:
+        return
+    table.resizeColumnsToContents()
+    if stretch_col is None:
+        stretch_col = max(range(n), key=lambda c: table.columnWidth(c))
+    header = table.horizontalHeader()
+    for c in range(n):
+        header.setSectionResizeMode(
+            c, QHeaderView.Stretch if c == stretch_col else QHeaderView.Interactive)
+
+
 def tidy_page(page, hmargin=10, vmargin=8, spacing=8):
     """هوامش وتباعد موحدة لصفحة: 10px يمين/يسار، 8px أعلى/أسفل، 8px بين العناصر."""
     lay = page.layout()
     if lay is not None:
         lay.setContentsMargins(hmargin, vmargin, hmargin, vmargin)
         lay.setSpacing(spacing)
+
+
+# ---------- أيقونات مرسومة برمجياً (لا توجد ملفات صور في المشروع) ----------
+# كل زر شريط في الفيديو له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
+# حتى تعمل في الـ EXE دون ملفات خارجية. الألوان من لوحة المشروع نفسها (لا قيم جديدة).
+_ICON_COLORS = {
+    "cube": "#1F5FA8", "cart": "#1E8E5A", "receipt": "#B7791F", "register": "#1F5FA8",
+    "import": "#0E7490", "person": "#1F5FA8", "banknote": "#1E8E5A", "building": "#0A2A5E",
+    "employee": "#B7791F", "coins": "#C0392B", "chart": "#1F5FA8", "document": "#5A6B7A",
+    "plus": "#1E8E5A", "pencil": "#1F5FA8", "disk": "#1F5FA8", "trash": "#C0392B",
+    "first": "#1F5FA8", "last": "#1F5FA8", "undo": "#B7791F", "gear": "#5A6B7A",
+    "search": "#1F5FA8", "refresh": "#1E8E5A", "clock": "#B7791F", "tag": "#1F5FA8",
+    "dots": "#5A6B7A", "printer": "#1F5FA8", "idcard": "#1F5FA8", "check": "#1E8E5A",
+    "close": "#C0392B",
+}
+
+
+def _draw_glyph(p, kind, r, c):
+    """يرسم رمزاً واحداً داخل المستطيل r بلون أساسي c (مع درجة أفتح/أغمق للتفاصيل)."""
+    from PySide6.QtGui import QPen, QPolygon, QColor
+    from PySide6.QtCore import QPoint, QRectF, Qt
+    cd = QColor(c); cd = cd.darker(130)
+    cl = QColor(c); cl = cl.lighter(135)
+    x, y, w, h = r.x(), r.y(), r.width(), r.height()
+    cx, cy = x + w // 2, y + h // 2
+    p.setPen(Qt.NoPen)
+
+    def poly(points, color):
+        p.setBrush(QColor(color))
+        p.drawPolygon(QPolygon([QPoint(int(a), int(b)) for a, b in points]))
+
+    def rect(rx, ry, rw, rh, color, radius=0):
+        p.setBrush(QColor(color))
+        if radius:
+            p.drawRoundedRect(QRectF(rx, ry, rw, rh), radius, radius)
+        else:
+            p.drawRect(QRectF(rx, ry, rw, rh))
+
+    def ell(ex, ey, ew, eh, color):
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(ex, ey, ew, eh))
+
+    def line(x1, y1, x2, y2, color, width=3):
+        p.setPen(QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(int(x1), int(y1), int(x2), int(y2))
+        p.setPen(Qt.NoPen)
+
+    if kind == "cube":
+        poly([(cx, y + 2), (x + w - 2, y + h * 0.36), (cx, y + h * 0.62), (x + 2, y + h * 0.36)], cl)
+        poly([(x + 2, y + h * 0.36), (cx, y + h * 0.62), (cx, y + h - 2), (x + 2, y + h * 0.64)], c)
+        poly([(cx, y + h * 0.62), (x + w - 2, y + h * 0.36), (x + w - 2, y + h * 0.64), (cx, y + h - 2)], cd)
+    elif kind == "cart":
+        poly([(x + 5, y + 13), (x + w - 5, y + 13), (x + w - 9, y + 29), (x + 9, y + 29)], c)
+        line(x + 5, y + 13, x + 1, y + 6, cd, 3)
+        ell(x + 10, y + 31, 6, 6, cd)
+        ell(x + w - 16, y + 31, 6, 6, cd)
+    elif kind == "receipt":
+        rect(x + 9, y + 3, w - 18, h - 10, c, 2)
+        poly([(x + 9, y + h - 7), (x + w - 9, y + h - 7), (cx, y + h - 2)], c)
+        line(x + 13, y + 12, x + w - 13, y + 12, cl, 2)
+        line(x + 13, y + 18, x + w - 13, y + 18, cl, 2)
+        line(x + 13, y + 24, x + w - 16, y + 24, cl, 2)
+    elif kind == "register":
+        rect(x + 6, y + 4, w - 12, h * 0.42, c, 2)
+        rect(x + 10, y + 8, w - 20, h * 0.42 - 8, cl, 1)
+        rect(cx - 2, y + h * 0.48, 4, h * 0.14, cd)
+        rect(x + 4, y + h * 0.64, w - 8, h * 0.12, c, 2)
+        rect(x + 8, y + h * 0.80, w - 16, h * 0.12, cd, 2)
+    elif kind == "import":
+        rect(cx - 3, y + 3, 6, h * 0.42, c)
+        poly([(cx - 8, y + h * 0.42), (cx + 8, y + h * 0.42), (cx, y + h * 0.60)], c)
+        poly([(x + 3, y + h * 0.68), (x + w - 3, y + h * 0.68), (x + w - 7, y + h - 3), (x + 7, y + h - 3)], cd)
+    elif kind == "person":
+        ell(cx - 6, y + 3, 12, 12, c)
+        rect(x + 5, y + 19, w - 10, h - 19, c, 8)
+    elif kind == "banknote":
+        rect(x + 2, y + 10, w - 4, h - 20, c, 3)
+        ell(cx - 6, cy - 6, 12, 12, cd)
+        ell(cx - 3, cy - 3, 6, 6, cl)
+    elif kind == "building":
+        poly([(x + 4, y + 13), (cx, y + 3), (x + w - 4, y + 13)], cd)
+        rect(x + 7, y + 13, w - 14, h - 13, c)
+        rect(cx - 8, y + 18, 5, 5, cl)
+        rect(cx + 3, y + 18, 5, 5, cl)
+        rect(cx - 8, y + 27, 5, 5, cl)
+        rect(cx + 3, y + 27, 5, 5, cl)
+    elif kind == "employee":
+        ell(cx - 10, y + 3, 11, 11, c)
+        rect(x + 3, y + 16, 18, h - 16, c, 6)
+        rect(x + w - 15, y + 18, 12, 15, cd, 2)
+        line(x + w - 12, y + 22, x + w - 6, y + 22, cl, 2)
+        line(x + w - 12, y + 26, x + w - 6, y + 26, cl, 2)
+    elif kind == "coins":
+        ell(cx - 11, y + h - 12, 22, 9, cd)
+        ell(cx - 11, y + h - 19, 22, 9, c)
+        ell(cx - 11, y + h - 26, 22, 9, cl)
+        ell(cx + 3, y + 3, 12, 12, c)
+    elif kind == "chart":
+        rect(x + 4, y + h - 14, 8, 14, cd)
+        rect(x + 16, y + h - 22, 8, 22, c)
+        rect(x + 28, y + h - 30, 8, 30, cl)
+    elif kind == "document":
+        rect(x + 8, y + 3, w - 16, h - 6, c, 2)
+        poly([(x + w - 8, y + 3), (x + w - 8, y + 11), (x + w - 16, y + 3)], cd)
+        line(x + 12, y + 15, x + w - 12, y + 15, cl, 2)
+        line(x + 12, y + 21, x + w - 12, y + 21, cl, 2)
+        line(x + 12, y + 27, x + w - 16, y + 27, cl, 2)
+    elif kind == "plus":
+        rect(cx - 3, y + 6, 6, h - 12, c, 1)
+        rect(x + 6, cy - 3, w - 12, 6, c, 1)
+    elif kind == "pencil":
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(45)
+        rect(-4, -14, 8, 20, c, 1)
+        poly([(-4, 6), (4, 6), (0, 14)], cd)
+        p.restore()
+    elif kind == "disk":
+        rect(x + 6, y + 4, w - 12, h - 8, c, 3)
+        rect(cx - 7, y + 4, 14, 10, cd)
+        rect(x + 10, y + h - 13, w - 20, 9, cl, 1)
+    elif kind == "trash":
+        rect(x + 6, y + 8, w - 12, 4, cd, 1)
+        rect(cx - 4, y + 3, 8, 4, cd, 1)
+        poly([(x + 8, y + 13), (x + w - 8, y + 13), (x + w - 11, y + h - 3), (x + 11, y + h - 3)], c)
+        line(cx - 4, y + 17, cx - 4, y + h - 8, cl, 2)
+        line(cx + 4, y + 17, cx + 4, y + h - 8, cl, 2)
+    elif kind == "first":
+        rect(x + 5, y + 9, 4, h - 18, c)
+        poly([(x + w - 5, y + 9), (x + w - 5, y + h - 9), (x + 12, cy)], c)
+    elif kind == "last":
+        rect(x + w - 9, y + 9, 4, h - 18, c)
+        poly([(x + 5, y + 9), (x + 5, y + h - 9), (x + w - 12, cy)], c)
+    elif kind == "undo":
+        line(cx + 8, y + 9, x + 11, y + 9, c, 4)
+        line(x + 11, y + 9, x + 11, y + h - 9, c, 4)
+        poly([(x + 4, y + 9), (x + 13, y + 3), (x + 13, y + 15)], c)
+    elif kind == "gear":
+        for angle in range(0, 360, 45):
+            p.save()
+            p.translate(cx, cy)
+            p.rotate(angle)
+            rect(-3, -17, 6, 8, c, 1)
+            p.restore()
+        ell(cx - 8, cy - 8, 16, 16, c)
+        ell(cx - 3, cy - 3, 6, 6, cl)
+    elif kind == "search":
+        p.setPen(QPen(QColor(c), 4, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(cx - 10, y + 3, 19, 19))
+        p.setPen(Qt.NoPen)
+        line(cx + 6, y + 21, cx + 12, y + 27, c, 4)
+    elif kind == "refresh":
+        p.setPen(QPen(QColor(c), 4, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(x + 5, y + 5, w - 10, h - 10), 30 * 16, 300 * 16)
+        p.setPen(Qt.NoPen)
+        poly([(cx + 11, y + 4), (cx + 17, y + 13), (cx + 6, y + 13)], c)
+    elif kind == "clock":
+        p.setPen(QPen(QColor(c), 4, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(x + 5, y + 5, w - 10, h - 10))
+        p.setPen(Qt.NoPen)
+        line(cx, cy, cx, y + 11, c, 3)
+        line(cx, cy, cx + 7, cy + 3, c, 3)
+    elif kind == "tag":
+        poly([(x + 4, cy), (x + 14, y + 5), (x + w - 4, y + 5), (x + w - 4, y + h - 5), (x + 14, y + h - 5)], c)
+        ell(cx + 2, cy - 3, 6, 6, cl)
+    elif kind == "dots":
+        for gy in (y + 9, cy - 3, y + h - 15):
+            for gx in (x + 9, cx - 3, x + w - 15):
+                ell(gx, gy, 6, 6, c)
+    elif kind == "printer":
+        rect(x + 9, y + 4, w - 18, 9, cd, 1)
+        rect(x + 4, y + 13, w - 8, 12, c, 2)
+        rect(x + 11, y + 23, w - 22, 11, cl, 1)
+        line(x + 14, y + 27, x + w - 14, y + 27, cd, 2)
+    elif kind == "idcard":
+        rect(x + 4, y + 7, w - 8, h - 14, c, 3)
+        rect(x + 9, y + 12, 9, 11, cl, 1)
+        line(x + 22, y + 14, x + w - 9, y + 14, cl, 2)
+        line(x + 22, y + 20, x + w - 9, y + 20, cl, 2)
+        line(x + 22, y + 26, x + w - 12, y + 26, cl, 2)
+    elif kind == "check":
+        line(x + 6, cy + 1, x + 15, cy + 10, c, 5)
+        line(x + 15, cy + 10, x + w - 5, cy - 9, c, 5)
+    elif kind == "close":
+        line(x + 8, y + 8, x + w - 8, y + h - 8, c, 5)
+        line(x + w - 8, y + 8, x + 8, y + h - 8, c, 5)
+    else:
+        ell(x + 6, y + 6, w - 12, h - 12, c)
+
+
+def toolbar_icon(kind, color=None, size=40):
+    """أيقونة QIcon مرسومة برمجياً لنوع معيّن؛ color=None يعني لون النوع الملوّن،
+    وإلا تُرسم بلون واحد (مثلاً أبيض على زر أزرق)."""
+    from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
+    from PySide6.QtCore import QRect, QSize, Qt
+    base = color or _ICON_COLORS.get(kind, COLORS["royal"])
+    px = QPixmap(QSize(size, size))
+    px.fill(Qt.transparent)
+    painter = QPainter(px)
+    painter.setRenderHint(QPainter.Antialiasing)
+    _draw_glyph(painter, kind, QRect(2, 2, size - 4, size - 4), QColor(base))
+    painter.end()
+    return QIcon(px)
+
+
+def page_icon_button(label, kind, slot):
+    """زر أدوات صفحة على نمط الفيديو: أيقونة بيضاء فوق التسمية والاختصار، خلفية ملكية."""
+    from PySide6.QtWidgets import QToolButton
+    from PySide6.QtCore import QSize, Qt
+    b = QToolButton()
+    b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+    b.setIcon(toolbar_icon(kind, color="white", size=32))
+    b.setIconSize(QSize(26, 26))
+    b.setText(label)
+    b.setMinimumSize(80, 56)
+    b.setStyleSheet(
+        "QToolButton { background: #1F5FA8; color: white; border: 1px solid #174A7C; "
+        "border-radius: 3px; font-weight: bold; font-size: 10px; min-width: 78px; "
+        "min-height: 54px; padding: 3px 4px; }"
+        "QToolButton:hover { background: #2A6FC0; }"
+        "QToolButton:pressed { background: #174A7C; }"
+        "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
+    b.clicked.connect(slot)
+    return b
