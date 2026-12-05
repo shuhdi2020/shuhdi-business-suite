@@ -1,0 +1,65 @@
+# بناء نظام التجارة والمحاسبة على Windows عبر GitHub Actions
+# كيف يعمل:
+# 1) ارفع هذا المشروع إلى مستودع GitHub (خاص أو عام).
+# 2) من تبويب Actions في GitHub، شغّل هذا العمل يدوياً (Run workflow)
+#    أو ادفع أي تغيير إلى فرع main — سيُبنى تلقائياً.
+# 3) بعد انتهاء البناء، نزّل الملف من تبويب Actions ← آخر تشغيل ← Artifacts
+#    باسم: TradingSystem-Windows — وستجد داخله TradingSystem.exe
+#    وكذلك من تبويب Releases عند إنشاء وسم v1.0.0 مثلاً.
+# ملاحظة: البناء يحتاج إنترنت أول مرة فقط لتثبيت Python والمكتبات،
+# أما البرنامج نفسه فيعمل دون إنترنت بعد التثبيت.
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Run tests (business logic, no GUI)
+        run: python -m unittest tests.test_business_logic -v
+
+      - name: Build EXE with PyInstaller
+        run: python -m PyInstaller delphi.spec --noconfirm --clean
+
+      - name: Check output
+        run: |
+          dir dist
+          if (-not (Test-Path dist/TradingSystem.exe)) { throw "EXE not found" }
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradingSystem-Windows
+          path: dist/TradingSystem.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create Release (on tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/TradingSystem.exe
+          name: نظام التجارة والمحاسبة ${{ github.ref_name }}
+          body: |
+            نظام تجارة ومحاسبة — يعمل دون إنترنت.
+            ثبّت الملف على Windows وشغّله دون إنترنت.
+            البيانات تُحفظ في %APPDATA%\TradingSystem
