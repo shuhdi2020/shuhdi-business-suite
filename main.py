@@ -26,13 +26,27 @@ def _smoke_test():
     import tempfile
     import traceback
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # طرفية البناء على Windows ترميزها cp1252 ولا تستطيع ترميز العربية —
+    # أعد ضبط دفقي الطرفية إلى UTF-8 حتى لا تقتل طباعة السطور الاختبار أبداً
+    # (ملف السجل UTF-8 هو مصدر الحقيقة). محمي: الـ EXE بلا نافذة طرفية
+    # قد لا يكون له دفق طرفية أصلاً (None).
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            if _stream is not None:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     log_path = os.path.join(tempfile.gettempdir(), "TradingSystem-smoke-test.log")
     log = open(log_path, "w", encoding="utf-8")
 
     def emit(line):
         log.write(line + "\n")
         log.flush()
-        print(line, flush=True)
+        # طباعة الطرفية جهدٌ إضافي فقط: أي فشل في ترميزها لا يقتل الاختبار.
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
 
     try:
         from PySide6.QtWidgets import QMessageBox
@@ -104,7 +118,10 @@ def _smoke_test():
             for name, fn in orig.items():
                 setattr(QMessageBox, name, fn)
     except Exception:
-        traceback.print_exc()
+        try:
+            traceback.print_exc()
+        except Exception:
+            pass
         try:
             log.write(traceback.format_exc())
             log.flush()
