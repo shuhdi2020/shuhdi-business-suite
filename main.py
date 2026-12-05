@@ -3,7 +3,7 @@
 import sys
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import Qt
-from app.config import APP_NAME
+from app.config import APP_NAME  # فارغ عمداً — بدون اسم تجاري
 from app.database import init_db, get_setting
 from app.ui.theme import apply_theme
 from app.ui.setup_wizard import SetupWizard
@@ -13,7 +13,7 @@ from app.ui.main_window import MainWindow
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
+    app.setApplicationName("TradingSystem")  # معرّف داخلي فقط، لا يظهر للمستخدم
     app.setLayoutDirection(Qt.RightToLeft)
     apply_theme(app)
 

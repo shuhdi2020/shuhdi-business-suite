@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """شاشة تسجيل الدخول + إجبار تغيير كلمة المرور عند must_change_password=1."""
-import os
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QMessageBox, QFormLayout)
-from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt
-from ..config import APP_NAME_AR, COLORS
+from ..config import COLORS
 from ..services import check_pw, hash_pw
 
 
@@ -53,12 +51,7 @@ class LoginDialog(QDialog):
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
-        logo_path = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "logo", "logo_transparent.png")
-        logo_path = os.path.normpath(logo_path)
-        if os.path.exists(logo_path):
-            lab = QLabel(); lab.setPixmap(QPixmap(logo_path).scaledToWidth(180, Qt.SmoothTransformation))
-            lab.setAlignment(Qt.AlignCenter); lay.addWidget(lab)
-        title = QLabel(APP_NAME_AR); title.setObjectName("title"); title.setAlignment(Qt.AlignCenter)
+        title = QLabel("تسجيل الدخول"); title.setObjectName("title"); title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
         sub = QLabel("سجّل الدخول للمتابعة"); sub.setAlignment(Qt.AlignCenter)
         lay.addWidget(sub)
@@ -73,8 +66,6 @@ class LoginDialog(QDialog):
         btn = QPushButton("دخول"); btn.setObjectName("gold"); btn.clicked.connect(self._login)
         lay.addWidget(btn)
         lay.addStretch()
-        foot = QLabel("شُهدي لإدارة الأعمال — المطور: شُهدي حيدر")
-        foot.setAlignment(Qt.AlignCenter); lay.addWidget(foot)
         self.username.setFocus()
 
     def _login(self):

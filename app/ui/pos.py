@@ -1,127 +1,264 @@
 # -*- coding: utf-8 -*-
-"""شاشة نقاط البيع POS: بحث، سلة، خصم بصلاحية، نقدي/آجل/جزئي، اعتماد عبر services.create_sale، طباعة."""
+"""نقطة البيع — على نمط نظام دلفي للتجارة (مواصفة الفيديو):
+- شريط أدوات: ف جديدة F8 | ع الحساب Ctrl+Q | فواتير معلقة F9 | تعديل السعر F2 |
+  تعديل كمية F3 | إدخال الكمية F6 | حذف صنف F12 | تحديث Ctrl+R | الطباعات F11 |
+  البطاقة F10 | ترحيل فاتورة F5 | طباعة F1
+- رأس الفاتورة: رقم فاتورة (ترقيم 97000001…)، العميل بإكمال تلقائي، ملاحظات.
+- جدول أصناف الفاتورة بأعمدة دلفي التسعة.
+- شبكة أصناف سريعة مرقمة 00–31، ولوحة إجماليات (خصم/إجمالي/مدفوع/متبقي).
+- عند الترحيل والمدفوع ≠ الإجمالي: رسالة دلفي حرفياً قبل تسجيل الفرق ديناً على العميل.
+الاعتماد عبر services.create_sale (قيد مزدوج + مخزون + صندوق)، والطباعة عبر printing.py.
+"""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
-                               QTextBrowser, QDialog, QInputDialog)
-from PySide6.QtCore import Qt
-from ..services import create_sale
-from ..database import get_setting
+                               QTextBrowser, QDialog, QInputDialog, QGridLayout, QScrollArea,
+                               QCompleter, QDialogButtonBox, QFormLayout)
+from PySide6.QtCore import Qt, QDate
+from PySide6.QtGui import QShortcut, QKeySequence
+from ..services import create_sale, record_return
+from ..database import get_setting, set_setting
 from .theme import has_perm, fmt_money
+from .printing import invoice_html, print_html
+
+CREDIT_CONFIRM_MSG = ("عفواً.. المدفوع لا يساوي إجمالي الفاتورة. "
+                      "سيتم تسجيل هذا المدفوع للعميل المذكور، هل ترغب في الاستمرار؟")
 
 
-def _invoice_html(con, inv_id, number, total):
-    store = get_setting(con, "store_name", "")
-    footer = get_setting(con, "receipt_footer", "")
-    rows = con.execute("SELECT name, qty, price, total FROM sales_lines WHERE invoice_id=?", (inv_id,)).fetchall()
-    body = "".join(f"<tr><td>{r['name']}</td><td>{r['qty']}</td><td>{r['price']}</td><td>{r['total']}</td></tr>" for r in rows)
-    return (f"<html dir='rtl'><body><h2>{store}</h2><p>فاتورة بيع {number}</p>"
-            f"<table border='1' width='100%'><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>{body}</table>"
-            f"<h3>الإجمالي: {total}</h3><p>{footer}</p></body></html>")
+def _invoice_number(con):
+    """رقم فاتورة نقطة البيع التالي (ترقيم دلفي: 97000001…)."""
+    try:
+        last = int(get_setting(con, "pos_last_number", "97000000") or "97000000")
+    except ValueError:
+        last = 97000000
+    return str(last + 1)
+
+
+class _KeypadDialog(QDialog):
+    """لوحة مفاتيح على الشاشة (F4) — تدخل رقماً وتعيده."""
+
+    def __init__(self, parent=None, title="لوحة المفاتيح"):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setLayoutDirection(Qt.RightToLeft)
+        lay = QVBoxLayout(self)
+        self.display = QLineEdit("0")
+        self.display.setReadOnly(True)
+        self.display.setAlignment(Qt.AlignLeft)
+        self.display.setStyleSheet("font-size: 20px; font-weight: bold;")
+        lay.addWidget(self.display)
+        grid = QGridLayout()
+        self._val = ""
+        for i, key in enumerate(["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ".", "C"]):
+            b = QPushButton(key)
+            b.setMinimumSize(60, 44)
+            b.clicked.connect(lambda _c, k=key: self._press(k))
+            grid.addWidget(b, i // 3, i % 3)
+        lay.addLayout(grid)
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+    def _press(self, key):
+        if key == "C":
+            self._val = ""
+        else:
+            self._val += key
+        self.display.setText(self._val or "0")
+
+    def value(self):
+        try:
+            return float(self._val or 0)
+        except ValueError:
+            return 0.0
 
 
 class POSPage(QWidget):
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
-        self.cart = {}  # product_id -> {"name":, "price":, "qty":, "stock":}
-        lay = QVBoxLayout(self)
-        title = QLabel("نقاط البيع"); title.setObjectName("title"); lay.addWidget(title)
-
-        top = QHBoxLayout()
-        self.search = QLineEdit(); self.search.setPlaceholderText("ابحث بالاسم أو الباركود ثم اضغط Enter…")
-        self.search.returnPressed.connect(self._search_add)
-        btn_search = QPushButton("بحث / إضافة"); btn_search.clicked.connect(self._search_add)
-        top.addWidget(self.search); top.addWidget(btn_search)
-        lay.addLayout(top)
-
-        self.results = QTableWidget(0, 4)
-        self.results.setHorizontalHeaderLabels(["الصنف", "الباركود", "السعر", "المتاح"])
-        self.results.cellDoubleClicked.connect(self._add_from_results)
-        lay.addWidget(QLabel("نتائج البحث (انقر مرتين للإضافة):"))
-        lay.addWidget(self.results)
-
-        lay.addWidget(QLabel("السلة:"))
-        self.cart_table = QTableWidget(0, 5)
-        self.cart_table.setHorizontalHeaderLabels(["الصنف", "السعر", "الكمية", "الإجمالي", ""])
-        self.cart_table.cellDoubleClicked.connect(self._edit_qty)
-        lay.addWidget(self.cart_table)
-
-        form = QHBoxLayout()
-        self.customer = QComboBox(); self.customer.addItem("عميل نقدي", None)
-        self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setPrefix("خصم: ")
-        self.discount.valueChanged.connect(self._recalc)
-        self.pay_type = QComboBox(); self.pay_type.addItems(["cash", "credit", "partial"])
-        self.pay_type.setItemText(0, "نقدي"); self.pay_type.setItemText(1, "آجل"); self.pay_type.setItemText(2, "جزئي")
-        self.pay_type.currentTextChanged.connect(self._on_pay_type)
-        self.method = QComboBox(); self.method.addItems(["نقدي", "تحويل بنكي", "بطاقة"])
-        self.paid = QDoubleSpinBox(); self.paid.setRange(0, 10**9); self.paid.setPrefix("المدفوع: ")
-        self.paid.valueChanged.connect(self._recalc)
-        form.addWidget(QLabel("العميل:")); form.addWidget(self.customer)
-        form.addWidget(self.discount); form.addWidget(self.pay_type)
-        form.addWidget(self.method); form.addWidget(self.paid)
-        lay.addLayout(form)
-
-        tot = QHBoxLayout()
-        self.total_label = QLabel("الإجمالي: 0.00"); self.total_label.setObjectName("cardValue")
-        self.remain_label = QLabel("المتبقي: 0.00")
-        tot.addWidget(self.total_label); tot.addWidget(self.remain_label); tot.addStretch()
-        lay.addLayout(tot)
-
-        btns = QHBoxLayout()
-        b_confirm = QPushButton("اعتماد البيع وطباعة الفاتورة"); b_confirm.setObjectName("gold")
-        b_confirm.clicked.connect(self._confirm)
-        b_clear = QPushButton("مسح السلة"); b_clear.setObjectName("ghost"); b_clear.clicked.connect(self._clear)
-        btns.addWidget(b_confirm); btns.addWidget(b_clear); btns.addStretch()
-        lay.addLayout(btns)
+        self.cart = {}  # product_id -> {"name":, "price":, "qty":, "stock":, "code":, "unit":}
+        self.held = {}  # الفواتير المعلقة: label -> cart copy
+        self.last_invoice_id = None
+        self._build_ui()
+        self._build_shortcuts()
         self.refresh()
 
+    # ---------- الواجهة ----------
+    def _build_ui(self):
+        lay = QVBoxLayout(self)
+        title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
+
+        # شريط أدوات دلفي
+        tb = QHBoxLayout()
+        self._tb_btns = {}
+        for label, slot in [
+            ("ف جديدة  F8", self._new_invoice),
+            ("ع الحساب  Ctrl+Q", self._on_account),
+            ("فواتير معلقة  F9", self._held_dialog),
+            ("تعديل السعر  F2", self._edit_price),
+            ("تعديل كمية  F3", self._edit_qty),
+            ("إدخال الكمية  F6", self._edit_qty),
+            ("حذف صنف  F12", self._delete_line),
+            ("تحديث  Ctrl+R", self.refresh),
+            ("الطباعات  F11", self._reprint_last),
+            ("البطاقة  F10", self._show_customer_card),
+            ("ترحيل فاتورة  F5", self._confirm),
+            ("طباعة  F1", self._reprint_last),
+        ]:
+            b = QPushButton(label)
+            b.clicked.connect(slot)
+            self._tb_btns[label] = b
+            tb.addWidget(b)
+        tb.addStretch()
+        lay.addLayout(tb)
+
+        # رأس الفاتورة
+        head = QHBoxLayout()
+        self.inv_label = QLabel("رقم الفاتورة: —")
+        self.inv_label.setStyleSheet("font-size: 18px; font-weight: bold; color: #C0392B;")
+        head.addWidget(self.inv_label)
+        self.sale_kind = QLabel("مبيعات نقدية")
+        self.sale_kind.setStyleSheet("font-size: 16px; font-weight: bold; color: #1F5FA8;")
+        head.addWidget(self.sale_kind)
+        head.addWidget(QLabel("العميل:"))
+        self.customer_edit = QLineEdit()
+        self.customer_edit.setPlaceholderText("اكتب اسم العميل (إكمال تلقائي)…")
+        self.customer_edit.textChanged.connect(self._on_customer_text)
+        head.addWidget(self.customer_edit, 1)
+        self.customer_id = None
+        head.addWidget(QLabel("ملاحظات:"))
+        self.note = QLineEdit()
+        head.addWidget(self.note, 1)
+        b_box = QPushButton("اضغط / لفتح الصندوق")
+        b_box.clicked.connect(self._show_cashbox)
+        head.addWidget(b_box)
+        head.addWidget(QLabel("القارئ:"))
+        self.barcode = QLineEdit()
+        self.barcode.setPlaceholderText("باركود…")
+        self.barcode.returnPressed.connect(self._scan_barcode)
+        head.addWidget(self.barcode)
+        lay.addLayout(head)
+
+        # جدول أصناف الفاتورة (أعمدة دلفي التسعة)
+        self.lines_table = QTableWidget(0, 9)
+        self.lines_table.setHorizontalHeaderLabels(
+            ["رقم الصنف", "الوصف", "رقم الكود D", "ك بالقطعة", "سعر القطعة",
+             "ك بالصندوق", "سعر صندوق", "القيمة", "العبوة"])
+        self.lines_table.cellDoubleClicked.connect(self._lines_double_clicked)
+        lay.addWidget(self.lines_table, 1)
+
+        # الوسط: شبكة الأصناف السريعة + لوحة الإجماليات
+        mid = QHBoxLayout()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        grid_wrap = QWidget()
+        self.grid = QGridLayout(grid_wrap)
+        scroll.setWidget(grid_wrap)
+        mid.addWidget(scroll, 2)
+
+        totals = QVBoxLayout()
+        self.discount = QDoubleSpinBox()
+        self.discount.setRange(0, 10**9); self.discount.setDecimals(3); self.discount.setPrefix("خصم: ")
+        self.discount.valueChanged.connect(self._recalc)
+        totals.addWidget(self.discount)
+        self.total_big = QLabel("الإجمالي النهائي: 0.000")
+        self.total_big.setStyleSheet("font-size: 22px; font-weight: bold; color: #1A2733; background: #E3C565; padding: 8px;")
+        totals.addWidget(self.total_big)
+        self.paid = QDoubleSpinBox()
+        self.paid.setRange(0, 10**9); self.paid.setDecimals(3); self.paid.setPrefix("المدفوع: ")
+        self.paid.valueChanged.connect(self._recalc)
+        totals.addWidget(self.paid)
+        self.remain_label = QLabel("المتبقي: 0.000")
+        self.remain_label.setStyleSheet("font-size: 18px; font-weight: bold; color: #1F5FA8;")
+        totals.addWidget(self.remain_label)
+        quick = QHBoxLayout()
+        for amt in (750, 500, 250, 0):
+            b = QPushButton(str(amt) if amt else "000")
+            b.clicked.connect(lambda _c, a=amt: self.paid.setValue(a))
+            quick.addWidget(b)
+        totals.addLayout(quick)
+        b_pad = QPushButton("لوحة مفاتيح  F4")
+        b_pad.clicked.connect(self._keypad_paid)
+        totals.addWidget(b_pad)
+        b_post = QPushButton("ترحيل فاتورة  F5")
+        b_post.setObjectName("gold")
+        b_post.clicked.connect(self._confirm)
+        totals.addWidget(b_post)
+        b_ret = QPushButton("نقطة ترجيع (مرتجع)")
+        b_ret.setObjectName("ghost")
+        b_ret.clicked.connect(self.open_return_dialog)
+        totals.addWidget(b_ret)
+        totals.addStretch()
+        mid.addLayout(totals, 1)
+        lay.addLayout(mid)
+
+    def _build_shortcuts(self):
+        def sc(key, fn):
+            s = QShortcut(QKeySequence(key), self)
+            s.setContext(Qt.WidgetWithChildrenShortcut)
+            s.activated.connect(fn)
+        sc("F1", self._reprint_last)
+        sc("F2", self._edit_price)
+        sc("F3", self._edit_qty)
+        sc("F5", self._confirm)
+        sc("F6", self._edit_qty)
+        sc("F8", self._new_invoice)
+        sc("F9", self._held_dialog)
+        sc("F10", self._show_customer_card)
+        sc("F11", self._reprint_last)
+        sc("F12", self._delete_line)
+        sc("F4", self._keypad_paid)
+        sc("Ctrl+Q", self._on_account)
+        sc("Ctrl+R", self.refresh)
+
+    # ---------- عام ----------
     def set_user(self, user):
         self.user = user
 
     def refresh(self):
         if self.con is None:
             return
-        self.customer.clear(); self.customer.addItem("عميل نقدي", None)
-        for r in self.con.execute("SELECT id, name FROM customers ORDER BY name").fetchall():
-            self.customer.addItem(r["name"], r["id"])
-        self._load_results("")
+        self.inv_label.setText(f"رقم الفاتورة: {_invoice_number(self.con)}")
+        self._load_quick_grid()
+        self._render_lines()
 
-    def _load_results(self, q):
+    def _load_quick_grid(self):
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         rows = self.con.execute(
-            "SELECT id, name, barcode, sale_price, qty FROM products WHERE active=1 AND (name LIKE ? OR barcode LIKE ?) LIMIT 50",
-            (f"%{q}%", f"%{q}%")).fetchall()
-        self.results.setRowCount(len(rows))
+            "SELECT id, name, barcode, sale_price, qty FROM products WHERE active=1 ORDER BY id LIMIT 32").fetchall()
         for i, r in enumerate(rows):
-            self.results.setItem(i, 0, QTableWidgetItem(r["name"]))
-            self.results.setItem(i, 1, QTableWidgetItem(r["barcode"] or ""))
-            self.results.setItem(i, 2, QTableWidgetItem(f"{r['sale_price']:.2f}"))
-            self.results.setItem(i, 3, QTableWidgetItem(str(r["qty"])))
-            self.results.item(i, 0).setData(Qt.UserRole, r["id"])
+            b = QPushButton(f"{i:02d}\n{r['name']}\n{float(r['sale_price']):,.3f}")
+            b.setMinimumSize(110, 64)
+            b.clicked.connect(lambda _c, row=dict(r): self._add_to_cart(row))
+            self.grid.addWidget(b, i // 4, i % 4)
 
-    def _search_add(self):
-        q = self.search.text().strip()
-        if not q:
-            return
-        # باركود مطابق تماماً يضاف مباشرة
-        row = self.con.execute("SELECT id, name, sale_price, qty FROM products WHERE active=1 AND barcode=?", (q,)).fetchone()
-        if row:
-            self._add_to_cart(dict(row)); self.search.clear(); return
-        self._load_results(q)
-        if self.results.rowCount() == 1:
-            pid = self.results.item(0, 0).data(Qt.UserRole)
-            r = self.con.execute("SELECT id, name, sale_price, qty FROM products WHERE id=?", (pid,)).fetchone()
-            self._add_to_cart(dict(r))
-
-    def _add_from_results(self, row, _col):
-        pid = self.results.item(row, 0).data(Qt.UserRole)
-        r = self.con.execute("SELECT id, name, sale_price, qty FROM products WHERE id=?", (pid,)).fetchone()
-        if r:
-            self._add_to_cart(dict(r))
+    # ---------- السلة ----------
+    def _price_for_customer(self, product):
+        """سعر البيع حسب نوع بيع العميل (دلفي): قطاعي = سعر البيع،
+        جملة1/جملة2 = سعر البيع بعد الخصم المسموح به إن وُجد،
+        تكلفة = متوسط التكلفة."""
+        base = float(product["sale_price"])
+        if not self.customer_id:
+            return base
+        row = self.con.execute("SELECT sale_type, allowed_discount FROM customers WHERE id=?",
+                               (self.customer_id,)).fetchone()
+        if not row:
+            return base
+        if row["sale_type"] == "تكلفة":
+            return float(product.get("avg_cost") or base)
+        if row["sale_type"] in ("جملة 1", "جملة 2") and (row["allowed_discount"] or 0):
+            return round(base * (1 - float(row["allowed_discount"]) / 100), 3)
+        return base
 
     def _add_to_cart(self, p):
         if p["qty"] <= 0:
             QMessageBox.warning(self, "غير متاح", f"الصنف {p['name']} غير متوفر في المخزون.")
             return
+        price = self._price_for_customer(p)
         item = self.cart.get(p["id"])
         if item:
             if item["qty"] + 1 > p["qty"]:
@@ -129,108 +266,287 @@ class POSPage(QWidget):
                 return
             item["qty"] += 1
         else:
-            self.cart[p["id"]] = {"name": p["name"], "price": p["sale_price"], "qty": 1, "stock": p["qty"]}
-        self._render_cart()
+            self.cart[p["id"]] = {"name": p["name"], "price": price, "qty": 1,
+                                  "stock": p["qty"], "code": p.get("barcode") or "",
+                                  "unit": p.get("unit") or "قطعة"}
+        self._render_lines()
 
-    def _render_cart(self):
-        self.cart_table.setRowCount(len(self.cart))
-        for i, (pid, it) in enumerate(self.cart.items()):
-            self.cart_table.setItem(i, 0, QTableWidgetItem(it["name"]))
-            self.cart_table.setItem(i, 1, QTableWidgetItem(f"{it['price']:.2f}"))
-            self.cart_table.setItem(i, 2, QTableWidgetItem(str(it["qty"])))
-            self.cart_table.setItem(i, 3, QTableWidgetItem(f"{it['price']*it['qty']:.2f}"))
-            btn = QPushButton("حذف"); btn.clicked.connect(lambda _c, p=pid: self._remove(p))
-            self.cart_table.setCellWidget(i, 4, btn)
-        self._recalc()
-
-    def _remove(self, pid):
-        self.cart.pop(pid, None); self._render_cart()
-
-    def _edit_qty(self, row, col):
-        if col != 2:
+    def _scan_barcode(self):
+        q = self.barcode.text().strip()
+        if not q:
             return
-        pid = list(self.cart.keys())[row]
-        it = self.cart[pid]
-        qty, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, it["stock"], 2)
-        if ok:
-            it["qty"] = qty; self._render_cart()
+        row = self.con.execute("SELECT id, name, barcode, sale_price, qty, avg_cost, unit FROM products WHERE active=1 AND barcode=?", (q,)).fetchone()
+        if row:
+            self._add_to_cart(dict(row))
+            self.barcode.clear()
+        else:
+            QMessageBox.warning(self, "غير موجود", f"لا يوجد صنف بالباركود {q}.")
+
+    def _render_lines(self):
+        self.lines_table.setRowCount(len(self.cart))
+        for i, (pid, it) in enumerate(self.cart.items()):
+            vals = [str(pid), it["name"], it["code"], f"{it['qty']:g}", f"{it['price']:,.3f}",
+                    "0", "0.000", f"{it['price'] * it['qty']:,.3f}", it["unit"]]
+            for j, v in enumerate(vals):
+                self.lines_table.setItem(i, j, QTableWidgetItem(v))
+        self._recalc()
 
     def _totals(self):
         subtotal = sum(it["price"] * it["qty"] for it in self.cart.values())
-        total = max(0.0, subtotal - self.discount.value())
-        return subtotal, total
-
-    def _on_pay_type(self):
-        t = self.pay_type.currentData() if self.pay_type.currentData() else self.pay_type.currentText()
-        # القيم المعروضة عربية في بعض الحالات؛ نعتمد النص
-        txt = self.pay_type.currentText()
-        if txt == "نقدي":
-            self.paid.setValue(self._totals()[1])
-        elif txt == "آجل":
-            self.paid.setValue(0)
-        self._recalc()
+        return round(subtotal, 3), round(max(0.0, subtotal - self.discount.value()), 3)
 
     def _recalc(self):
         _sub, total = self._totals()
-        paid = self.paid.value()
-        if paid > total:
-            paid = total
-        self.total_label.setText(f"الإجمالي: {fmt_money(total)}")
-        self.remain_label.setText(f"المتبقي: {fmt_money(total - paid)}")
+        paid = min(self.paid.value(), total) if total else self.paid.value()
+        self.total_big.setText(f"الإجمالي النهائي: {total:,.3f}")
+        self.remain_label.setText(f"المتبقي: {total - paid:,.3f}")
+        self.sale_kind.setText("مبيعات آجلة" if (self.customer_id and total - paid > 0) else "مبيعات نقدية")
+
+    def _selected_pid(self):
+        row = self.lines_table.currentRow()
+        if row < 0 or row >= len(self.cart):
+            return None
+        return list(self.cart.keys())[row]
+
+    def _lines_double_clicked(self, row, col):
+        if col == 3:
+            self._edit_qty()
+        elif col == 4:
+            self._edit_price()
+
+    def _edit_qty(self):
+        pid = self._selected_pid()
+        if not pid:
+            QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
+            return
+        it = self.cart[pid]
+        qty, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, it["stock"], 3)
+        if ok:
+            it["qty"] = qty
+            self._render_lines()
+
+    def _edit_price(self):
+        pid = self._selected_pid()
+        if not pid:
+            QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
+            return
+        it = self.cart[pid]
+        price, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر {it['name']}:", it["price"], 0, 10**9, 3)
+        if ok:
+            it["price"] = price
+            self._render_lines()
+
+    def _delete_line(self):
+        pid = self._selected_pid()
+        if not pid:
+            return
+        self.cart.pop(pid, None)
+        self._render_lines()
+
+    # ---------- العميل ----------
+    def _on_customer_text(self, text):
+        text = text.strip()
+        self.customer_id = None
+        if not text:
+            self._recalc()
+            return
+        row = self.con.execute("SELECT id, name FROM customers WHERE name LIKE ? ORDER BY name LIMIT 1",
+                               (f"%{text}%",)).fetchone()
+        if row and row["name"] == text:
+            self.customer_id = row["id"]
+        elif row:
+            # إكمال تلقائي: إن كان هناك تطابق واحد فقط يُعتمد
+            n = self.con.execute("SELECT COUNT(*) c FROM customers WHERE name LIKE ?", (f"%{text}%",)).fetchone()["c"]
+            if n == 1:
+                self.customer_id = row["id"]
+        self._recalc()
+
+    def _show_customer_card(self):
+        if not self.customer_id:
+            QMessageBox.information(self, "البطاقة", "اكتب اسم العميل أولاً في حقل العميل.")
+            return
+        row = self.con.execute("SELECT * FROM customers WHERE id=?", (self.customer_id,)).fetchone()
+        if not row:
+            return
+        from ..services import customer_balance
+        bal = customer_balance(self.con, self.customer_id)
+        QMessageBox.information(
+            self, "بطاقة العميل",
+            f"العميل: {row['name']}\nالهاتف: {row['phone'] or '—'}\n"
+            f"المنطقة: {row['region'] or '—'} — المندوب: {row['sales_rep'] or '—'}\n"
+            f"نوع البيع: {row['sale_type']} — الرصيد الحالي: {bal:,.3f}")
+
+    def _show_cashbox(self):
+        row = self.con.execute("SELECT name, balance FROM cashboxes ORDER BY id LIMIT 1").fetchone()
+        if row:
+            QMessageBox.information(self, "الصندوق", f"{row['name']}: الرصيد الحالي {float(row['balance']):,.3f} LYD")
+        else:
+            QMessageBox.warning(self, "الصندوق", "لا يوجد صندوق.")
+
+    def _keypad_paid(self):
+        dlg = _KeypadDialog(self, "لوحة المفاتيح — المدفوع")
+        if dlg.exec() == QDialog.Accepted:
+            self.paid.setValue(dlg.value())
+
+    # ---------- فواتير معلقة / جديدة / على الحساب ----------
+    def _new_invoice(self):
+        if self.cart:
+            label = f"معلقة {len(self.held) + 1}"
+            self.held[label] = (dict(self.cart), self.customer_id, self.customer_edit.text(),
+                                self.discount.value(), self.paid.value(), self.note.text())
+        self._clear()
+
+    def _held_dialog(self):
+        if not self.held:
+            QMessageBox.information(self, "فواتير معلقة", "لا توجد فواتير معلقة.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("فواتير معلقة")
+        dlg.setLayoutDirection(Qt.RightToLeft)
+        lay = QVBoxLayout(dlg)
+        for label in list(self.held):
+            b = QPushButton(f"استئناف: {label}")
+            def _resume(_c, lab=label):
+                cart, cid, cname, disc, paid, note = self.held.pop(lab)
+                self.cart = cart
+                self.customer_id = cid
+                self.customer_edit.setText(cname)
+                self.discount.setValue(disc)
+                self.paid.setValue(paid)
+                self.note.setText(note)
+                self._render_lines()
+                dlg.accept()
+            b.clicked.connect(_resume)
+            lay.addWidget(b)
+        dlg.exec()
+
+    def _on_account(self):
+        """ع الحساب: البيع الآجل على حساب العميل المحدد."""
+        if not self.customer_id:
+            QMessageBox.warning(self, "على الحساب", "اكتب اسم العميل أولاً — العميل يجب أن يكون مسجَّلاً في بطاقة العميل.")
+            return
+        self.paid.setValue(0)
+        self._recalc()
+        QMessageBox.information(self, "على الحساب", "الفاتورة على حساب العميل — المدفوع 0 وسيُسجَّل الباقي ديناً عليه عند الترحيل.")
 
     def _clear(self):
-        self.cart.clear(); self.discount.setValue(0); self.paid.setValue(0); self._render_cart()
+        self.cart.clear()
+        self.customer_id = None
+        self.customer_edit.clear()
+        self.note.clear()
+        self.discount.setValue(0)
+        self.paid.setValue(0)
+        self._render_lines()
+        self.refresh()
 
+    # ---------- الترحيل والطباعة ----------
     def _confirm(self):
         if not self.cart:
-            QMessageBox.warning(self, "سلة فارغة", "أضف أصنافاً إلى السلة أولاً.")
+            QMessageBox.warning(self, "سلة فارغة", "أضف أصنافاً إلى الفاتورة أولاً.")
             return
         if self.discount.value() > 0 and not has_perm(self.user, "sales.discount"):
             QMessageBox.warning(self, "لا توجد صلاحية", "ليس لديك صلاحية منح خصم. أزل الخصم أو اطلب من المدير.")
             return
         _sub, total = self._totals()
         paid = min(self.paid.value(), total)
-        txt = self.pay_type.currentText()
-        payment_type = "cash" if txt == "نقدي" else ("credit" if txt == "آجل" else "partial")
-        if payment_type == "cash":
-            paid = total
-        elif payment_type == "credit":
-            paid = 0
         allow_credit = has_perm(self.user, "sales.credit") or has_perm(self.user, "sales.*") or (self.user or {}).get("role") == "admin"
-        if paid < total and not allow_credit:
-            QMessageBox.warning(self, "بيع آجل غير مسموح", "ليس لديك صلاحية البيع الآجل أو الجزئي.")
-            return
+        if paid < total:
+            if not self.customer_id:
+                QMessageBox.warning(self, "بيع آجل", "المدفوع أقل من الإجمالي — اختر عميلاً مسجَّلاً لتسجيل الباقي ديناً عليه.")
+                return
+            if not allow_credit:
+                QMessageBox.warning(self, "بيع آجل غير مسموح", "ليس لديك صلاحية البيع الآجل أو الجزئي.")
+                return
+            # رسالة دلفي حرفياً قبل الترحيل الآجل
+            ans = QMessageBox.question(self, "تأكيد الترحيل", CREDIT_CONFIRM_MSG,
+                                       QMessageBox.Ok | QMessageBox.Cancel)
+            if ans != QMessageBox.Ok:
+                return
+        number = _invoice_number(self.con)
         lines = [(pid, it["qty"], it["price"]) for pid, it in self.cart.items()]
         try:
-            inv_id, number, _t = create_sale(self.con, self.customer.currentData(), lines, paid=paid,
-                                             payment_type=payment_type, discount=self.discount.value(),
-                                             cashbox_id=1, user_id=(self.user or {}).get("id"),
-                                             allow_credit=True)
+            inv_id, number, _t, _cogs = create_sale(
+                self.con, self.customer_id, lines, paid=paid,
+                payment_type="cash" if paid >= total else "credit",
+                discount=self.discount.value(), cashbox_id=1,
+                user_id=(self.user or {}).get("id"), allow_credit=True, number=number)
         except Exception as e:
             QMessageBox.critical(self, "تعذّر اعتماد البيع", str(e))
             return
-        QMessageBox.information(self, "تم البيع", f"تم اعتماد الفاتورة {number} بنجاح.")
-        self._print_invoice(inv_id, number, total)
+        set_setting(self.con, "pos_last_number", number)
+        self.last_invoice_id = inv_id
+        QMessageBox.information(self, "تم البيع", f"تم ترحيل الفاتورة {number} بنجاح.")
+        self._print_invoice(inv_id, number)
         self._clear()
-        self.refresh()
 
-    def _print_invoice(self, inv_id, number, total):
-        html = None
+    def _print_invoice(self, inv_id, number):
         try:
-            from .printing import invoice_html
             html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
+            print_html(self, html)
         except Exception:
-            html = _invoice_html(self.con, inv_id, number, total)
-        # الطباعة الحقيقية عبر printing.py؛ وإن لم تتوفر، معاينة HTML بسيطة
-        try:
-            from .printing import print_html as _ph
-            _ph(self, html)
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"فاتورة {number}")
+            dlg.resize(420, 560)
+            dlg.setLayoutDirection(Qt.RightToLeft)
+            lay = QVBoxLayout(dlg)
+            view = QTextBrowser()
+            view.setHtml(f"<html dir='rtl'><body><h2>فاتورة بيع {number}</h2></body></html>")
+            lay.addWidget(view)
+            btn = QPushButton("إغلاق")
+            btn.clicked.connect(dlg.accept)
+            lay.addWidget(btn)
+            dlg.exec()
+
+    def _reprint_last(self):
+        if not self.last_invoice_id:
+            QMessageBox.information(self, "الطباعات", "لا توجد فاتورة مرّحلة في هذه الجلسة بعد.")
             return
-        except Exception:
-            pass
-        dlg = QDialog(self); dlg.setWindowTitle(f"فاتورة {number}"); dlg.resize(420, 560)
+        number = self.con.execute("SELECT number FROM sales_invoices WHERE id=?", (self.last_invoice_id,)).fetchone()
+        self._print_invoice(self.last_invoice_id, number["number"] if number else "")
+
+    # ---------- المرتجعات (نقطة ترجيع) ----------
+    def open_return_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("نقطة ترجيع — مرتجع بيع")
         dlg.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(dlg)
-        view = QTextBrowser(); view.setHtml(html); lay.addWidget(view)
-        btn = QPushButton("إغلاق"); btn.clicked.connect(dlg.accept); lay.addWidget(btn)
+        form = QFormLayout()
+        self._ret_inv = QComboBox()
+        for r in self.con.execute("SELECT id, number FROM sales_invoices ORDER BY id DESC LIMIT 50").fetchall():
+            self._ret_inv.addItem(r["number"], r["id"])
+        self._ret_prod = QComboBox()
+        self._ret_qty = QDoubleSpinBox(); self._ret_qty.setRange(0.001, 10**9); self._ret_qty.setDecimals(3)
+        self._ret_reason = QLineEdit()
+        form.addRow("فاتورة البيع:", self._ret_inv)
+        form.addRow("الصنف:", self._ret_prod)
+        form.addRow("الكمية:", self._ret_qty)
+        form.addRow("السبب:", self._ret_reason)
+        lay.addLayout(form)
+        btn = QPushButton("اعتماد المرتجع"); btn.setObjectName("gold")
+        def _do():
+            try:
+                pid = self._ret_prod.currentData()
+                if not pid:
+                    QMessageBox.warning(dlg, "تنبيه", "اختر الصنف.")
+                    return
+                _rid, number, amount = record_return(
+                    self.con, "sale", self._ret_inv.currentData(), pid, self._ret_qty.value(),
+                    reason=self._ret_reason.text(), user_id=(self.user or {}).get("id"))
+            except Exception as e:
+                QMessageBox.critical(dlg, "خطأ", str(e))
+                return
+            QMessageBox.information(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {amount:,.3f}.")
+            dlg.accept()
+            self.refresh()
+        btn.clicked.connect(_do)
+        lay.addWidget(btn)
+        def _load_products():
+            self._ret_prod.clear()
+            inv = self._ret_inv.currentData()
+            if inv is None:
+                return
+            for r in self.con.execute("SELECT product_id, name FROM sales_lines WHERE invoice_id=?", (inv,)).fetchall():
+                self._ret_prod.addItem(r["name"], r["product_id"])
+        self._ret_inv.currentIndexChanged.connect(_load_products)
+        _load_products()
         dlg.exec()

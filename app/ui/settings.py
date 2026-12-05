@@ -91,12 +91,12 @@ def auto_backup_if_enabled(con=None):
 class SettingsWidget(QWidget):
     """شاشة الإعدادات."""
 
-    def __init__(self, con=None, parent=None):
+    def __init__(self, con=None, user=None, parent=None):
         if not QT_AVAILABLE:
             raise RuntimeError("شاشة الإعدادات تتطلب PySide6")
         super().__init__(parent)
         self.con = con or init_db()
-        self.user = None
+        self.user = user
         self._build_ui()
         self.refresh()
 
@@ -109,7 +109,7 @@ class SettingsWidget(QWidget):
         # ---- عام ----
         layout.addWidget(QLabel("البيانات العامة:"))
         row = QHBoxLayout()
-        row.addWidget(QLabel("اسم المحل:"))
+        row.addWidget(QLabel("اسم المحل (اختياري):"))
         self.store_name = QLineEdit()
         row.addWidget(self.store_name)
         row.addWidget(QLabel("العملة الأساسية:"))
@@ -228,10 +228,7 @@ class SettingsWidget(QWidget):
     def _on_save_general(self):
         if not self._need_perm():
             return
-        name = self.store_name.text().strip()
-        if not name:
-            QMessageBox.warning(self, "بيانات ناقصة", "اسم المحل مطلوب.")
-            return
+        name = self.store_name.text().strip()  # اختياري — بدون اسم إلى حين الاتفاق عليه
         code = self.base_currency.currentData()
         set_setting(self.con, "store_name", name)
         set_setting(self.con, "base_currency", code)

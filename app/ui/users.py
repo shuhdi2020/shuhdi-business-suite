@@ -123,12 +123,12 @@ class _RoleDialog(QDialog):
 class UsersWidget(QWidget):
     """شاشة إدارة المستخدمين والأدوار وسجل العمليات."""
 
-    def __init__(self, con=None, parent=None):
+    def __init__(self, con=None, user=None, parent=None):
         if not QT_AVAILABLE:
             raise RuntimeError("إدارة المستخدمين تتطلب PySide6")
         super().__init__(parent)
         self.con = con or init_db()
-        self.user = None
+        self.user = user
         self._build_ui()
         self.refresh()
 

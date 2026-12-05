@@ -25,9 +25,10 @@ class SetupWizard(QWizard):
 
         p1 = _Page("بيانات المحل", "اسم المحل والعملة الأساسية")
         f1 = QFormLayout()
-        self.store_name = QLineEdit(get_setting(con, "store_name", "شُهدي لإدارة الأعمال"))
-        self.currency = QComboBox(); self.currency.addItems(["SDG", "USD", "SAR", "EGP"])
-        self.currency.setCurrentText(get_setting(con, "base_currency", "SDG") or "SDG")
+        self.store_name = QLineEdit(get_setting(con, "store_name", ""))
+        self.store_name.setPlaceholderText("اختياري — يُترك فارغاً إلى حين الاتفاق على الاسم")
+        self.currency = QComboBox(); self.currency.addItems(["LYD", "USD", "EUR"])
+        self.currency.setCurrentText(get_setting(con, "base_currency", "LYD") or "LYD")
         f1.addRow("اسم المحل:", self.store_name)
         f1.addRow("العملة الأساسية:", self.currency)
         p1.setLayout(f1)
@@ -59,10 +60,7 @@ class SetupWizard(QWizard):
         self.button(QWizard.CancelButton).setText("إلغاء")
 
     def accept(self):
-        name = self.store_name.text().strip()
-        if not name:
-            QMessageBox.warning(self, "خطأ", "أدخل اسم المحل.")
-            return
+        name = self.store_name.text().strip()  # اختياري — بدون اسم إلى حين الاتفاق عليه
         try:
             set_setting(self.con, "store_name", name)
             set_setting(self.con, "base_currency", self.currency.currentText())

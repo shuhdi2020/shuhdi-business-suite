@@ -6,8 +6,8 @@ from ..database import account_id
 
 def post_journal(con, description, lines, ref_type=None, ref_id=None, user_id=None):
     """lines: [(account_code, debit, credit), ...] — يرفع ValueError إن لم يتوازن."""
-    total_d = round(sum(float(d) for _, d, _ in lines), 2)
-    total_c = round(sum(float(c) for _, _, c in lines), 2)
+    total_d = round(sum(float(d) for _, d, _ in lines), 3)
+    total_c = round(sum(float(c) for _, _, c in lines), 3)
     if abs(total_d - total_c) > 0.005 or total_d <= 0:
         raise ValueError(f"القيد غير متوازن: مدين {total_d} ≠ دائن {total_c}")
     cur = con.cursor()
@@ -42,5 +42,5 @@ def trial_balance(con):
                COALESCE(SUM(l.debit),0) AS debit, COALESCE(SUM(l.credit),0) AS credit
         FROM chart_of_accounts a LEFT JOIN journal_lines l ON l.account_id=a.id
         GROUP BY a.id ORDER BY a.code""").fetchall()
-    td = round(sum(r["debit"] for r in rows), 2); tc = round(sum(r["credit"] for r in rows), 2)
+    td = round(sum(r["debit"] for r in rows), 3); tc = round(sum(r["credit"] for r in rows), 3)
     return [dict(r) for r in rows], td, tc

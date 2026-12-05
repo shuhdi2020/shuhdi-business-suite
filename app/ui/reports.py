@@ -49,7 +49,7 @@ except ImportError:
 
 def _fmt(value, currency=BASE_CURRENCY):
     try:
-        return f"{float(value or 0):,.2f}"
+        return f"{float(value or 0):,.3f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -74,12 +74,12 @@ class ReportsWidget(QWidget):
         ("balance_sheet", "الميزانية العمومية (مبسطة)", "reports.accounting"),
     ]
 
-    def __init__(self, con=None, parent=None):
+    def __init__(self, con=None, user=None, parent=None):
         if not QT_AVAILABLE:
             raise RuntimeError("شاشة التقارير تتطلب PySide6")
         super().__init__(parent)
         self.con = con or init_db()
-        self.user = None
+        self.user = user
         self._headers = []
         self._rows = []
         self._totals = {}
@@ -201,7 +201,7 @@ class ReportsWidget(QWidget):
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", "المبلغ (SDG)"],
+            return (["البند", f"المبلغ ({BASE_CURRENCY})"],
                     [[k, _fmt(v)] for k, v in rows],
                     {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
         if key == "stock_moves":
@@ -276,7 +276,7 @@ class ReportsWidget(QWidget):
                     {"وارد": _fmt(inn), "صادر": _fmt(out), "الصافي": _fmt(inn - out)})
         if key == "trial_balance":
             tb_rows, td, tc = trial_balance(con)
-            diff = round(td - tc, 2)
+            diff = round(td - tc, 3)
             headers = ["رمز الحساب", "اسم الحساب", "النوع", "مدين", "دائن"]
             data = [[r["code"], r["name"], r["type"], _fmt(r["debit"]), _fmt(r["credit"])]
                     for r in tb_rows]
@@ -289,7 +289,7 @@ class ReportsWidget(QWidget):
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", -d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", -d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", "المبلغ (SDG)"],
+            return (["البند", f"المبلغ ({BASE_CURRENCY})"],
                     [[k, _fmt(v)] for k, v in rows],
                     {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
         if key == "balance_sheet":
@@ -299,24 +299,24 @@ class ReportsWidget(QWidget):
             # (2) صافي ربح الفترة وفق القيود (يشمل تسويات الجرد) لا وفق services.profit وحده.
             tb_rows, _td, _tc = trial_balance(con)
             tb = {r["code"]: r for r in tb_rows}
-            tb_balance = lambda code: round(tb.get(code, {}).get("debit", 0) - tb.get(code, {}).get("credit", 0), 2)
+            tb_balance = lambda code: round(tb.get(code, {}).get("debit", 0) - tb.get(code, {}).get("credit", 0), 3)
             stock = con.execute("SELECT COALESCE(SUM(qty*avg_cost),0) FROM products WHERE active=1").fetchone()[0]
             cash = con.execute("SELECT COALESCE(SUM(balance),0) FROM cashboxes").fetchone()[0]
             cust = con.execute("SELECT COALESCE(SUM(remaining),0) FROM sales_invoices WHERE status='posted'").fetchone()[0]
             supp = con.execute("SELECT COALESCE(SUM(remaining),0) FROM purchase_invoices WHERE status='posted'").fetchone()[0]
             tb_stock = tb_balance("1200")
-            unrecorded_opening = round(stock - tb_stock, 2)
-            capital = round(-tb_balance("3000") - tb_balance("3100"), 2)
+            unrecorded_opening = round(stock - tb_stock, 3)
+            capital = round(-tb_balance("3000") - tb_balance("3100"), 3)
             net_income_tb = 0.0
             for r in tb_rows:
                 if r["type"] == "revenue":
                     net_income_tb += r["credit"] - r["debit"]
                 elif r["type"] == "expense":
                     net_income_tb -= r["debit"] - r["credit"]
-            net_income_tb = round(net_income_tb, 2)
-            equity = round(capital + net_income_tb + unrecorded_opening, 2)
-            assets = round(stock + cash + cust, 2)
-            total_le = round(supp + equity, 2)
+            net_income_tb = round(net_income_tb, 3)
+            equity = round(capital + net_income_tb + unrecorded_opening, 3)
+            assets = round(stock + cash + cust, 3)
+            total_le = round(supp + equity, 3)
             rows = [("المخزون (بالقيمة الفعلية)", stock, "الموردون (مستحق)", supp),
                     ("الصندوق", cash, "رأس المال والأرباح المحتجزة", capital),
                     ("العملاء (ديون)", cust, "صافي ربح الفترة (وفق القيود)", net_income_tb),
@@ -327,7 +327,7 @@ class ReportsWidget(QWidget):
                     {"إجمالي الأصول": _fmt(assets),
                      "إجمالي الخصوم وحقوق الملكية": _fmt(total_le),
                      "الحالة": "متوازنة ✓" if assets == total_le
-                              else f"فرق {round(assets - total_le, 2)}"})
+                              else f"فرق {round(assets - total_le, 3)}"})
         raise ValueError("تقرير غير معروف")
 
     # ---------- عرض وتصدير وطباعة ----------

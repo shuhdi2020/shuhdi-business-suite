@@ -48,7 +48,7 @@ except ImportError:
 
 def _fmt(value):
     try:
-        return f"{float(value or 0):,.2f}"
+        return f"{float(value or 0):,.3f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -82,12 +82,12 @@ class _MoneyDialog(QDialog):
 class CashboxWidget(QWidget):
     """شاشة الصندوق."""
 
-    def __init__(self, con=None, parent=None):
+    def __init__(self, con=None, user=None, parent=None):
         if not QT_AVAILABLE:
             raise RuntimeError("شاشة الصندوق تتطلب PySide6")
         super().__init__(parent)
         self.con = con or init_db()
-        self.user = None
+        self.user = user
         self._build_ui()
         self.refresh()
 
@@ -243,7 +243,7 @@ class CashboxWidget(QWidget):
         name, ok = QInputDialog.getText(self, "إضافة صندوق", "اسم الصندوق:")
         if not ok or not name.strip():
             return
-        opening, ok = QInputDialog.getDouble(self, "إضافة صندوق", "الرصيد الافتتاحي:", 0, 0, 1e12, 2)
+        opening, ok = QInputDialog.getDouble(self, "إضافة صندوق", "الرصيد الافتتاحي:", 0, 0, 1e12, 3)
         if not ok:
             return
         try:

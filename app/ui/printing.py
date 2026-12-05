@@ -4,9 +4,7 @@
 invoice_html مستقلة عن Qt تماماً (تُختبر دون PySide6).
 print_html تستخدم QPrinter و QPrintPreviewDialog للمعاينة قبل الطباعة.
 """
-import base64
 import html as _html
-from pathlib import Path
 
 try:
     from ..config import COLORS, BASE_CURRENCY
@@ -15,24 +13,11 @@ except ImportError:  # استيراد مباشر أثناء الاختبار
     from app.config import COLORS, BASE_CURRENCY
     from app.database import get_setting
 
-LOGO_PATH = Path(__file__).resolve().parents[2] / "assets" / "logo" / "logo_transparent.png"
-
-
 def _fmt(value, currency=BASE_CURRENCY):
     try:
-        return f"{float(value or 0):,.2f} {currency}"
+        return f"{float(value or 0):,.3f} {currency}"
     except (TypeError, ValueError):
         return f"{value} {currency}"
-
-
-def _logo_data_uri():
-    """الشعار كـ base64 حتى يظهر في المعاينة/الطباعة دون الاعتماد على مسار ملف."""
-    try:
-        if LOGO_PATH.exists():
-            return "data:image/png;base64," + base64.b64encode(LOGO_PATH.read_bytes()).decode()
-    except OSError:
-        pass
-    return ""
 
 
 def _esc(value):
@@ -63,11 +48,10 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
         party = row["name"] if row else ""
     lines = con.execute(
         f"SELECT * FROM {lines_table} WHERE invoice_id=? ORDER BY id", (invoice_id,)).fetchall()
-    store_name = get_setting(con, "store_name", "شُهدي لإدارة الأعمال")
+    store_name = get_setting(con, "store_name", "")
     footer = get_setting(con, "receipt_footer", "شكراً لتعاملكم معنا")
     currency = inv.get("currency") or BASE_CURRENCY
-    logo = _logo_data_uri()
-    logo_tag = f'<img src="{logo}" alt="الشعار" style="max-height:64px;max-width:180px;">' if logo else ""
+    top_tag = ""  # لا شعار — حسب الاتفاق مع المستخدم
     title = "فاتورة بيع" if kind == "sale" else "فاتورة شراء"
     width = "80mm" if size == "thermal" else "190mm"
     font = "12px" if size == "thermal" else "14px"
@@ -109,7 +93,7 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
   .footer {{ text-align: center; margin-top: 10px; font-size: 12px; color: #555; }}
   .meta p {{ margin: 2px 0; }}
 </style></head><body><div class="page">
-<div class="center">{logo_tag}<h1>{_esc(store_name)}</h1><h2>{title} رقم {_esc(inv.get('number'))}</h2></div>
+<div class="center">{top_tag}{("<h1>" + _esc(store_name) + "</h1>") if store_name else ""}<h2>{title} رقم {_esc(inv.get('number'))}</h2></div>
 <div class="meta">
 <p>التاريخ: {_esc(inv.get('date'))}</p>
 <p>{'العميل' if kind == 'sale' else 'المورد'}: {_esc(party or '—')}</p>
@@ -153,8 +137,8 @@ def print_html(parent, html, printer_name=None, size="a4"):
     ترفع RuntimeError إن لم تتوفر PySide6.
     """
     try:
-        # Qt6: QPrinter في QtGui، وQPrintPreviewDialog في QtWidgets
-        # (وحدة QtPrintSupport كانت في Qt5 فقط)
+        # PySide6 6.12 (مُتحقق بالاستيراد المباشر): QPrinter وQPrintPreviewDialog
+        # غير موجودين في QtGui/QtWidgets؛ هما في PySide6.QtPrintSupport فقط.
         from PySide6.QtGui import QPrinter
         from PySide6.QtWidgets import QPrintPreviewDialog, QMessageBox
     except ImportError:
@@ -183,12 +167,12 @@ def print_html(parent, html, printer_name=None, size="a4"):
 def available_printers():
     """أسماء الطابعات المتاحة (قائمة فارغة إن لم تتوفر PySide6)."""
     try:
-        # Qt6: QPrinterInfo في QtGui وليس QtPrintSupport (التي كانت في Qt5)
-        from PySide6.QtGui import QPrinterInfo
+        # PySide6 6.12: QPrinterInfo في PySide6.QtPrintSupport فقط (مُتحقق بالاستيراد المباشر)
+        from PySide6.QtPrintSupport import QPrinterInfo
         return [p.printerName() for p in QPrinterInfo.availablePrinters()]
     except ImportError:
         try:
-            from PySide6.QtPrintSupport import QPrinterInfo
+            from PySide6.QtGui import QPrinterInfo
             return [p.printerName() for p in QPrinterInfo.availablePrinters()]
         except ImportError:
             return []

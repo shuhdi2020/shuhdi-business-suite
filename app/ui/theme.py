@@ -50,11 +50,11 @@ def has_perm(user, perm):
     return prefix in perms
 
 
-def fmt_money(value, currency="SDG"):
+def fmt_money(value, currency="LYD"):
     try:
-        return f"{float(value or 0):,.2f} {currency}"
+        return f"{float(value or 0):,.3f} {currency}"
     except Exception:
-        return f"0.00 {currency}"
+        return f"0.000 {currency}"
 
 
 def fmt_qty(value):
@@ -66,7 +66,7 @@ def fmt_qty(value):
 
 
 def apply_theme(app):
-    """ستايل Qt موحد: كحلي #0B2C4A وذهبي #C9A227، خط Segoe UI."""
+    """ستايل Qt موحد: أزرق داكن #0B2C4A وأزرق ملكي #1F5FA8 وذهبي #C9A227، خط Segoe UI."""
     c = COLORS
     app.setStyleSheet(f"""
     QWidget {{ font-family: "{FONT_FAMILY}"; font-size: 13px; color: {c['text']}; background: {c['light_grey']}; }}

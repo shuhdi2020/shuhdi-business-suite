@@ -69,7 +69,7 @@ class DashboardPage(QWidget):
             labels = {"sales_today": "المبيعات", "gross_profit": "إجمالي الربح", "net_profit": "صافي الربح",
                       "purchases": "المشتريات", "expenses": "المصروفات", "cash": "رصيد الصندوق",
                       "customers_debt": "ديون العملاء", "suppliers_due": "مستحقات الموردين"}
-            card, val = stat_card(labels[key], "0.00")
+            card, val = stat_card(labels[key], "0.000")
             self.cards[key] = val
             grid.addWidget(card, i // 4, i % 4)
         lay.addLayout(grid)
@@ -113,7 +113,7 @@ class DashboardPage(QWidget):
         except Exception:
             d = {}
         cur = self.con.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()
-        curr = cur["value"] if cur else "SDG"
+        curr = cur["value"] if cur else "LYD"
         for key, val in self.cards.items():
             val.setText(fmt_money(d.get(key, 0), curr))
         # بيانات الرسم: مبيعات يومية

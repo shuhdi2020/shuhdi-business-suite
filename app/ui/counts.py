@@ -54,7 +54,7 @@ COUNT_KINDS = ["يومي", "شهري", "ربع سنوي", "نصف سنوي", "س
 
 def _fmt(value):
     try:
-        return f"{float(value or 0):,.2f}"
+        return f"{float(value or 0):,.3f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -130,12 +130,12 @@ class _CreateCountDialog(QDialog):
 class CountsWidget(QWidget):
     """قسم إدارة الجرد المستقل."""
 
-    def __init__(self, con=None, parent=None):
+    def __init__(self, con=None, user=None, parent=None):
         if not QT_AVAILABLE:
             raise RuntimeError("إدارة الجرد تتطلب PySide6")
         super().__init__(parent)
         self.con = con or init_db()
-        self.user = None
+        self.user = user
         self.current_count_id = None
         self._lines = []          # صفوف الجرد الحالي (dict)
         self._actuals = {}        # {product_id: actual_qty} مسودة حتى الاعتماد
@@ -263,7 +263,7 @@ class CountsWidget(QWidget):
         for i, ln in enumerate(self._lines):
             actual = self._actuals[ln["product_id"]]
             diff = round(actual - ln["book_qty"], 3)
-            diff_value = round(diff * (ln["avg_cost"] or 0), 2)
+            diff_value = round(diff * (ln["avg_cost"] or 0), 3)
             values = [ln["name"], str(ln["book_qty"]), str(actual), str(diff),
                       _fmt(diff_value), _fmt(ln["avg_cost"])]
             for j, v in enumerate(values):
@@ -290,7 +290,7 @@ class CountsWidget(QWidget):
         ln = self._lines[row]
         self._actuals[ln["product_id"]] = actual
         diff = round(actual - ln["book_qty"], 3)
-        diff_value = round(diff * (ln["avg_cost"] or 0), 2)
+        diff_value = round(diff * (ln["avg_cost"] or 0), 3)
         self.lines_table.blockSignals(True)
         self.lines_table.setItem(row, 3, QTableWidgetItem(str(diff)))
         self.lines_table.setItem(row, 4, QTableWidgetItem(_fmt(diff_value)))
@@ -300,7 +300,7 @@ class CountsWidget(QWidget):
     def _update_summary(self):
         total_diff = sum(round(self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"], 3)
                          for ln in self._lines)
-        total_value = sum(round((self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"]) * (ln["avg_cost"] or 0), 2)
+        total_value = sum(round((self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"]) * (ln["avg_cost"] or 0), 3)
                           for ln in self._lines)
         self.summary_label.setText(
             f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value)} {BASE_CURRENCY} "
@@ -351,7 +351,7 @@ class CountsWidget(QWidget):
             actual = self._actuals.get(ln["product_id"], ln["book_qty"])
             diff = round(actual - ln["book_qty"], 3)
             rows.append([ln["name"], str(ln["book_qty"]), str(actual), str(diff),
-                         _fmt(round(diff * (ln["avg_cost"] or 0), 2))])
+                         _fmt(round(diff * (ln["avg_cost"] or 0), 3))])
         totals = {"الحالة": count["status"], "النوع": count["kind"]}
         html_doc = table_html(f"تقرير جرد {count['number']}", headers, rows,
                               period=f"{count['start_date'] or ''} إلى {count['end_date'] or ''}",

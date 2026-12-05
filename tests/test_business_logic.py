@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""اختبارات منطق الأعمال — SHUHDI BUSINESS SUITE.
+"""اختبارات منطق الأعمال — نظام التجارة والمحاسبة (دلفي).
 
 تشغيل:
     python3 -m pytest tests/ -v          (إن توفّر pytest)
@@ -10,6 +10,7 @@
 - كل اختبار ينشئ قاعدة بيانات SQLite نظيفة خاصة به في الذاكرة عبر
   init_db(':memory:')، فلا يشارك اختبارٌ بياناتِ اختبارٍ آخر.
 - لا يستورد هذا الملف PySide6 إطلاقاً: منطق الأعمال مستقل عن الواجهة.
+- العملة: الدينار الليبي LYD بثلاث خانات عشرية.
 """
 import json
 import sys
@@ -360,6 +361,83 @@ class BusinessLogicTestCase(unittest.TestCase):
         self.assertIsNotNone(self.con.execute("SELECT * FROM revenues WHERE id=?", (rid,)).fetchone())
         _, td, tc = trial_balance(self.con)
         self.assertEqual(td, tc)
+
+    # -- دلفي: رصيد العميل بإشارة دلفي (سالب = مدين لنا) --
+    def test_customer_balance_delphi_sign_rule(self):
+        # عميل مدين لنا برصيد أول مدة 450 (يُدخل سالباً حسب قاعدة دلفي)
+        self.con.execute("UPDATE customers SET opening_balance=-450 WHERE id=?", (self.customer_id,))
+        self.con.commit()
+        self.assertEqual(s.customer_balance(self.con, self.customer_id), -450)
+        # مثال الفيديو: بيع آجل 13 دينار يرفع الدين إلى 463
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, self.customer_id, [(pid, 1, 13)], paid=0)
+        self.assertEqual(s.customer_balance(self.con, self.customer_id), -463)
+        # تحصيل 13 يعيده إلى 450
+        s.collect_payment(self.con, "customer", self.customer_id, 13, cashbox_id=1, user_id=1)
+        self.assertEqual(s.customer_balance(self.con, self.customer_id), -450)
+
+    def test_debt_statement_filters(self):
+        self.con.execute("UPDATE customers SET opening_balance=-450, sale_type='قطاعي' WHERE id=?",
+                         (self.customer_id,))
+        self.con.execute(
+            "INSERT INTO customers(name, opening_balance, sale_type) VALUES('عميل دائن', 200, 'جملة 1')")
+        self.con.commit()
+        debtors = s.debt_statement(self.con, "customer", "current", "debtors")
+        self.assertEqual(len(debtors), 1)
+        self.assertEqual(debtors[0][1], "عميل تجريبي")
+        self.assertEqual(debtors[0][2], -450)
+        creditors = s.debt_statement(self.con, "customer", "current", "creditors")
+        self.assertEqual(len(creditors), 1)
+        self.assertEqual(creditors[0][1], "عميل دائن")
+        # تصفية حسب نوع البيع
+        self.assertEqual(len(s.debt_statement(self.con, "customer", "current", "debtors", "جملة 1")), 0)
+        self.assertEqual(len(s.debt_statement(self.con, "customer", "current", "creditors", "جملة 1")), 1)
+        # أساس أول المدة يفصل رصيد أول المدة عن الحالي
+        opening = s.debt_statement(self.con, "customer", "opening", "debtors")
+        self.assertEqual(opening[0][2], -450)
+
+    def test_pos_custom_invoice_number(self):
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        inv_id, number, _t, _c = s.create_sale(
+            self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="97000002")
+        self.assertEqual(number, "97000002")
+        row = self.con.execute("SELECT number FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()
+        self.assertEqual(row["number"], "97000002")
+        # الرقم المكرر مرفوض (عمود UNIQUE)
+        with self.assertRaises(Exception):
+            s.create_sale(self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="97000002")
+
+    def test_create_asset_and_employee(self):
+        aid = s.create_asset(self.con, "سيارة توصيل", code="AST-1", category="مركبات",
+                             purchase_value=50000, current_value=45000)
+        row = self.con.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+        self.assertEqual(row["name"], "سيارة توصيل")
+        self.assertEqual(row["current_value"], 45000)
+        eid = s.create_employee(self.con, "أحمد محمد", phone="91234567", job="مندوب مبيعات", salary=3000)
+        row = self.con.execute("SELECT * FROM employees WHERE id=?", (eid,)).fetchone()
+        self.assertEqual(row["job"], "مندوب مبيعات")
+        self.assertEqual(row["salary"], 3000)
+        with self.assertRaises(ValueError):
+            s.create_asset(self.con, "   ")
+        with self.assertRaises(ValueError):
+            s.create_employee(self.con, "")
+
+    def test_money_formatting_three_decimals(self):
+        from app.ui.theme import fmt_money
+        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 LYD")
+        self.assertEqual(fmt_money(13, "LYD"), "13.000 LYD")
+        self.assertEqual(fmt_money(0), "0.000 LYD")
+
+    def test_invoice_html_thermal_no_logo(self):
+        from app.ui.printing import invoice_html
+        pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
+        inv_id, number, _t, _c = s.create_sale(
+            self.con, self.customer_id, [(pid, 2, 150)], paid=300)
+        html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
+        self.assertIn("80mm", html)
+        self.assertNotIn("<img", html)  # بدون شعار
+        self.assertIn("300.000", html)  # ثلاث خانات عشرية
+        self.assertIn(number, html)
 
 
 if __name__ == "__main__":

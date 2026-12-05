@@ -50,61 +50,62 @@ def _cashbox(con, cashbox_id, amount, direction, kind, ref_id, user_id):
     if not cb: raise ValueError("الصندوق غير موجود")
     new_bal = cb["balance"] + (amount if direction == "in" else -amount)
     if new_bal < -0.005: raise ValueError("رصيد الصندوق غير كافٍ")
-    con.execute("UPDATE cashboxes SET balance=? WHERE id=?", (round(new_bal, 2), cashbox_id))
+    con.execute("UPDATE cashboxes SET balance=? WHERE id=?", (round(new_bal, 3), cashbox_id))
     con.execute("INSERT INTO cash_movements(cashbox_id,amount,direction,kind,ref_type,ref_id,user_id) VALUES(?,?,?,?,?,?,?)",
                 (cashbox_id, amount, direction, kind, kind, ref_id, user_id))
 
-def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", currency="SDG", exchange_rate=1.0,
+def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", currency="LYD", exchange_rate=1.0,
                     discount=0, expenses=0, cashbox_id=1, user_id=None):
     """lines: [(product_id, qty, price)] — يحدّث المخزون (متوسط مرجح) وحساب المورد والصندوق والقيد."""
     if not lines: raise ValueError("فاتورة الشراء فارغة")
-    subtotal = round(sum(q * p for _, q, p in lines), 2)
-    total = round(subtotal - discount + expenses, 2)
+    subtotal = round(sum(q * p for _, q, p in lines), 3)
+    total = round(subtotal - discount + expenses, 3)
     if paid < 0 or paid > total: raise ValueError("المدفوع غير صحيح")
     number = next_number(con, "purchase_invoices", "PUR")
     cur = con.cursor()
     cur.execute("""INSERT INTO purchase_invoices(number,supplier_id,subtotal,discount,expenses,total,paid,remaining,
                    payment_type,currency,exchange_rate,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (number, supplier_id, subtotal, discount, expenses, total, paid, round(total - paid, 2), payment_type, currency, exchange_rate, user_id))
+                (number, supplier_id, subtotal, discount, expenses, total, paid, round(total - paid, 3), payment_type, currency, exchange_rate, user_id))
     inv_id = cur.lastrowid
     for pid, qty, price in lines:
         p = con.execute("SELECT name FROM products WHERE id=?", (pid,)).fetchone()
         cur.execute("INSERT INTO purchase_lines(invoice_id,product_id,name,qty,price,total) VALUES(?,?,?,?,?,?)",
-                    (inv_id, pid, p["name"], qty, price, round(qty * price, 2)))
+                    (inv_id, pid, p["name"], qty, price, round(qty * price, 3)))
         _apply_stock(con, pid, qty, price, "purchase", inv_id, user_id)
     # قيد صحيح: المخزون مدين، المورد دائن بالباقي، الصندوق دائن بالمدفوع
-    jl = [("1200", total, 0), ("2000", 0, round(total - paid, 2))]
+    jl = [("1200", total, 0), ("2000", 0, round(total - paid, 3))]
     if paid: jl.append(("1000", 0, paid))
     post_journal(con, f"فاتورة شراء {number}", jl, ref_type="purchase", ref_id=inv_id, user_id=user_id)
     if paid: _cashbox(con, cashbox_id, paid, "out", "purchase", inv_id, user_id)
     audit(con, user_id, "create", "purchase_invoices", inv_id, number)
     con.commit(); return inv_id, number, total
 
-def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency="SDG", exchange_rate=1.0,
-                discount=0, cashbox_id=1, user_id=None, allow_credit=True):
+def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency="LYD", exchange_rate=1.0,
+                discount=0, cashbox_id=1, user_id=None, allow_credit=True, number=None):
     """lines: [(product_id, qty, price)] — البيع الآجل مسموح فقط إن allow_credit.
-    يخصم المخزون، ويحسب COGS بالمتوسط المرجح وقت البيع (مخزّن في السطر ولا يتغير لاحقاً)."""
+    يخصم المخزون، ويحسب COGS بالمتوسط المرجح وقت البيع (مخزّن في السطر ولا يتغير لاحقاً).
+    number: رقم فاتورة مخصص (مثل ترقيم نقطة البيع 97000001)؛ إن لم يُعطَ يُولَّد تلقائياً."""
     if not lines: raise ValueError("فاتورة البيع فارغة")
-    subtotal = round(sum(q * p for _, q, p in lines), 2)
-    total = round(subtotal - discount, 2)
+    subtotal = round(sum(q * p for _, q, p in lines), 3)
+    total = round(subtotal - discount, 3)
     if paid < 0 or paid > total: raise ValueError("المدفوع غير صحيح")
     if paid < total and not allow_credit: raise ValueError("البيع الآجل غير مسموح لهذا المستخدم")
-    number = next_number(con, "sales_invoices", "SAL")
+    number = number or next_number(con, "sales_invoices", "SAL")
     cur = con.cursor()
     cur.execute("""INSERT INTO sales_invoices(number,customer_id,subtotal,discount,total,paid,remaining,
                    payment_type,currency,exchange_rate,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (number, customer_id, subtotal, discount, total, paid, round(total - paid, 2), payment_type, currency, exchange_rate, user_id))
+                (number, customer_id, subtotal, discount, total, paid, round(total - paid, 3), payment_type, currency, exchange_rate, user_id))
     inv_id = cur.lastrowid
     cogs = 0.0
     for pid, qty, price in lines:
         p = con.execute("SELECT name, avg_cost, qty FROM products WHERE id=?", (pid,)).fetchone()
         if p["qty"] < qty: raise ValueError(f"الكمية غير كافية للصنف {p['name']}")
-        cost = p["avg_cost"]; cogs += round(qty * cost, 2)
+        cost = p["avg_cost"]; cogs += round(qty * cost, 3)
         cur.execute("INSERT INTO sales_lines(invoice_id,product_id,name,qty,price,cost,total) VALUES(?,?,?,?,?,?,?)",
-                    (inv_id, pid, p["name"], qty, price, cost, round(qty * price, 2)))
+                    (inv_id, pid, p["name"], qty, price, cost, round(qty * price, 3)))
         _apply_stock(con, pid, -qty, cost, "sale", inv_id, user_id)
     # قيد المبيعات: مدين صندوق/عملاء، دائن مبيعات؛ وقيد التكلفة: مدين COGS دائن مخزون
-    if paid: post_journal(con, f"فاتورة بيع {number} — نقدي", [("1000", paid, 0), ("1100", round(total - paid, 2), 0), ("4000", 0, total)], ref_type="sale", ref_id=inv_id, user_id=user_id)
+    if paid: post_journal(con, f"فاتورة بيع {number} — نقدي", [("1000", paid, 0), ("1100", round(total - paid, 3), 0), ("4000", 0, total)], ref_type="sale", ref_id=inv_id, user_id=user_id)
     else: post_journal(con, f"فاتورة بيع {number} — آجل", [("1100", total, 0), ("4000", 0, total)], ref_type="sale", ref_id=inv_id, user_id=user_id)
     if cogs: post_journal(con, f"تكلفة بضاعة فاتورة {number}", [("5000", cogs, 0), ("1200", 0, cogs)], ref_type="sale_cogs", ref_id=inv_id, user_id=user_id)
     if paid: _cashbox(con, cashbox_id, paid, "in", "sale", inv_id, user_id)
@@ -116,7 +117,7 @@ def record_return(con, kind, ref_invoice_id, product_id, qty, reason="", user_id
     p = con.execute("SELECT name, avg_cost, sale_price, purchase_price FROM products WHERE id=?", (product_id,)).fetchone()
     if not p: raise ValueError("الصنف غير موجود")
     price = p["sale_price"] if kind == "sale" else p["purchase_price"]
-    amount = round(qty * price, 2)
+    amount = round(qty * price, 3)
     number = next_number(con, "returns", "RET")
     cur = con.cursor()
     cur.execute("INSERT INTO returns(number,kind,ref_invoice_id,product_id,qty,amount,reason,user_id) VALUES(?,?,?,?,?,?,?,?)",
@@ -155,16 +156,16 @@ def collect_payment(con, party_type, party_id, amount, method="cash", cashbox_id
         table, col = "purchase_invoices", "supplier_id"
     else:
         raise ValueError("نوع الطرف غير صحيح")
-    remaining_to_allocate = round(amount, 2)
+    remaining_to_allocate = round(amount, 3)
     open_invs = con.execute(
         f"SELECT id, paid, remaining FROM {table} WHERE {col}=? AND status='posted' AND remaining>0 ORDER BY id",
         (party_id,)).fetchall()
     for inv in open_invs:
         if remaining_to_allocate <= 0: break
-        applied = min(round(inv["remaining"], 2), remaining_to_allocate)
+        applied = min(round(inv["remaining"], 3), remaining_to_allocate)
         con.execute(f"UPDATE {table} SET paid=?, remaining=? WHERE id=?",
-                    (round(inv["paid"] + applied, 2), round(inv["remaining"] - applied, 2), inv["id"]))
-        remaining_to_allocate = round(remaining_to_allocate - applied, 2)
+                    (round(inv["paid"] + applied, 3), round(inv["remaining"] - applied, 3), inv["id"]))
+        remaining_to_allocate = round(remaining_to_allocate - applied, 3)
     if party_type == "customer":
         post_journal(con, f"تحصيل من عميل #{party_id}", [("1000", amount, 0), ("1100", 0, amount)], ref_type="payment", ref_id=pid, user_id=user_id)
     else:
@@ -190,6 +191,77 @@ def create_voucher(con, kind, amount, party="", cashbox_id=1, user_id=None, note
     audit(con, user_id, "create", "vouchers", vid, number)
     con.commit(); return vid, number
 
+def customer_balance(con, customer_id):
+    """رصيد العميل الحالي بإشارة دلفي: سالب = العميل مدين لنا (نطالبه)،
+    موجب = العميل دائن (يطالبنا).
+    الرصيد = رصيد أول المدة − مجموع المتبقي من فواتير البيع المرحّلة
+    (المتبقي يخصم منه التحصيل تلقائياً عبر FIFO في collect_payment)."""
+    row = con.execute("SELECT opening_balance FROM customers WHERE id=?", (customer_id,)).fetchone()
+    opening = row["opening_balance"] if row else 0
+    rem = con.execute("SELECT COALESCE(SUM(remaining),0) s FROM sales_invoices WHERE customer_id=? AND status='posted'",
+                      (customer_id,)).fetchone()["s"]
+    return round((opening or 0) - (rem or 0), 3)
+
+
+def supplier_balance(con, supplier_id):
+    """رصيد المورد الحالي: موجب = نحن مدينون للمورد (يطالبنا).
+    الرصيد = رصيد أول المدة + مجموع المتبقي من فواتير الشراء المرحّلة."""
+    row = con.execute("SELECT opening_balance FROM suppliers WHERE id=?", (supplier_id,)).fetchone()
+    opening = row["opening_balance"] if row else 0
+    rem = con.execute("SELECT COALESCE(SUM(remaining),0) s FROM purchase_invoices WHERE supplier_id=? AND status='posted'",
+                      (supplier_id,)).fetchone()["s"]
+    return round((opening or 0) + (rem or 0), 3)
+
+
+def debt_statement(con, party="customer", basis="current", kind="debtors", sale_type=None):
+    """كشف الديون (دلفي): basis أول المدة/الحالي، kind مدينين/دائنين،
+    وتصفية حسب نوع البيع (الكل/قطاعي/جملة1/جملة2/تكلفة).
+    يعيد [(id, name, balance, region, sales_rep)] مرتبة حسب |الرصيد| تنازلياً."""
+    out = []
+    if party == "customer":
+        rows = con.execute("SELECT * FROM customers ORDER BY name").fetchall()
+        for r in rows:
+            bal = (r["opening_balance"] or 0) if basis == "opening" else customer_balance(con, r["id"])
+            if sale_type and r["sale_type"] != sale_type:
+                continue
+            if kind == "debtors" and bal < -0.0005:
+                out.append((r["id"], r["name"], round(bal, 3), r["region"] or "", r["sales_rep"] or ""))
+            elif kind == "creditors" and bal > 0.0005:
+                out.append((r["id"], r["name"], round(bal, 3), r["region"] or "", r["sales_rep"] or ""))
+    else:
+        rows = con.execute("SELECT * FROM suppliers ORDER BY name").fetchall()
+        for r in rows:
+            bal = (r["opening_balance"] or 0) if basis == "opening" else supplier_balance(con, r["id"])
+            if kind == "creditors" and bal > 0.0005:
+                out.append((r["id"], r["name"], round(bal, 3), "", ""))
+            elif kind == "debtors" and bal < -0.0005:
+                out.append((r["id"], r["name"], round(bal, 3), "", ""))
+    return sorted(out, key=lambda t: -abs(t[2]))
+
+
+def create_asset(con, name, code="", category="", purchase_date=None, purchase_value=0, current_value=None, location="", note=""):
+    """إضافة أصل ثابت (بطاقة أصل — دلفي)."""
+    if not name or not name.strip():
+        raise ValueError("اسم الأصل مطلوب")
+    cur = con.cursor()
+    cur.execute("""INSERT INTO assets(name,code,category,purchase_date,purchase_value,current_value,location,note)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (name.strip(), code or "", category or "", purchase_date,
+                 round(purchase_value, 3), round(current_value if current_value is not None else purchase_value, 3),
+                 location or "", note or ""))
+    con.commit(); return cur.lastrowid
+
+
+def create_employee(con, name, phone="", job="", salary=0, hire_date=None, note=""):
+    """إضافة موظف (بطاقة موظف — دلفي)."""
+    if not name or not name.strip():
+        raise ValueError("اسم الموظف مطلوب")
+    cur = con.cursor()
+    cur.execute("INSERT INTO employees(name,phone,job,salary,hire_date,note) VALUES(?,?,?,?,?,?)",
+                (name.strip(), phone or "", job or "", round(salary, 3), hire_date, note or ""))
+    con.commit(); return cur.lastrowid
+
+
 def dashboard(con, start, end):
     """أرقام حقيقية حسب الفترة [start,end] تواريخ YYYY-MM-DD."""
     q = lambda sql, p=(): con.execute(sql, p).fetchone()[0] or 0
@@ -206,8 +278,8 @@ def dashboard(con, start, end):
 
 def profit(con, start, end):
     d = dashboard(con, start, end)
-    d["gross_profit"] = round(d["sales_today"] - d["cogs"], 2)
-    d["net_profit"] = round(d["gross_profit"] - d["expenses"], 2)
+    d["gross_profit"] = round(d["sales_today"] - d["cogs"], 3)
+    d["net_profit"] = round(d["gross_profit"] - d["expenses"], 3)
     return d
 
 def low_stock(con):
@@ -258,7 +330,7 @@ def open_shift(con, cashbox_id, user_id=None):
     if not cb: raise ValueError("الصندوق غير موجود")
     cur = con.cursor()
     cur.execute("INSERT INTO shifts(cashbox_id,user_id,expected_cash,status) VALUES(?,?,?,'open')",
-                (cashbox_id, user_id, round(cb["balance"], 2)))
+                (cashbox_id, user_id, round(cb["balance"], 3)))
     sid = cur.lastrowid
     audit(con, user_id, "open", "shifts", sid, f"صندوق {cashbox_id}")
     con.commit(); return sid
@@ -271,10 +343,10 @@ def close_shift(con, shift_id, actual_cash, user_id=None):
     if sh["status"] == "closed": raise ValueError("الوردية مغلقة مسبقاً")
     if actual_cash is None or actual_cash < 0: raise ValueError("النقد الفعلي غير صحيح")
     cb = con.execute("SELECT balance FROM cashboxes WHERE id=?", (sh["cashbox_id"],)).fetchone()
-    expected = round(cb["balance"], 2) if cb else round(sh["expected_cash"] or 0, 2)
-    diff = round(actual_cash - expected, 2)
+    expected = round(cb["balance"], 3) if cb else round(sh["expected_cash"] or 0, 3)
+    diff = round(actual_cash - expected, 3)
     con.execute("UPDATE shifts SET closed_at=datetime('now'), expected_cash=?, actual_cash=?, diff=?, status='closed' WHERE id=?",
-                (expected, round(actual_cash, 2), diff, shift_id))
+                (expected, round(actual_cash, 3), diff, shift_id))
     audit(con, user_id, "close", "shifts", shift_id, f"متوقع {expected} فعلي {actual_cash} فرق {diff}")
     con.commit(); return diff
 
@@ -297,7 +369,7 @@ def approve_inventory_count(con, count_id, actuals, approver_id=None):
         actual = actuals.get(ln["product_id"], ln["book_qty"])
         diff = round(actual - ln["book_qty"], 3)
         p = con.execute("SELECT avg_cost FROM products WHERE id=?", (ln["product_id"],)).fetchone()
-        diff_value = round(diff * (p["avg_cost"] if p else 0), 2)
+        diff_value = round(diff * (p["avg_cost"] if p else 0), 3)
         con.execute("UPDATE inventory_count_lines SET actual_qty=?, diff=?, diff_value=? WHERE id=?", (actual, diff, diff_value, ln["id"]))
         if diff:
             con.execute("UPDATE products SET qty=? WHERE id=?", (actual, ln["product_id"]))

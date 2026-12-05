@@ -49,8 +49,8 @@ class PurchasesPage(QWidget):
         lay.addLayout(form)
 
         tot = QHBoxLayout()
-        self.total_label = QLabel("الإجمالي: 0.00"); self.total_label.setObjectName("cardValue")
-        self.remain_label = QLabel("المتبقي: 0.00")
+        self.total_label = QLabel("الإجمالي: 0.000"); self.total_label.setObjectName("cardValue")
+        self.remain_label = QLabel("المتبقي: 0.000")
         tot.addWidget(self.total_label); tot.addWidget(self.remain_label); tot.addStretch()
         lay.addLayout(tot)
 
@@ -93,7 +93,7 @@ class PurchasesPage(QWidget):
         for i, r in enumerate(rows):
             self.results.setItem(i, 0, QTableWidgetItem(r["name"]))
             self.results.setItem(i, 1, QTableWidgetItem(r["barcode"] or ""))
-            self.results.setItem(i, 2, QTableWidgetItem(f"{r['purchase_price']:.2f}"))
+            self.results.setItem(i, 2, QTableWidgetItem(f"{r['purchase_price']:.3f}"))
             self.results.setItem(i, 3, QTableWidgetItem(str(r["qty"])))
             self.results.item(i, 0).setData(Qt.UserRole, r["id"])
 
@@ -111,9 +111,9 @@ class PurchasesPage(QWidget):
         self.table.setRowCount(len(self.lines))
         for i, (pid, it) in enumerate(self.lines.items()):
             self.table.setItem(i, 0, QTableWidgetItem(it["name"]))
-            self.table.setItem(i, 1, QTableWidgetItem(f"{it['price']:.2f}"))
+            self.table.setItem(i, 1, QTableWidgetItem(f"{it['price']:.3f}"))
             self.table.setItem(i, 2, QTableWidgetItem(str(it["qty"])))
-            self.table.setItem(i, 3, QTableWidgetItem(f"{it['price']*it['qty']:.2f}"))
+            self.table.setItem(i, 3, QTableWidgetItem(f"{it['price']*it['qty']:.3f}"))
             btn = QPushButton("حذف"); btn.clicked.connect(lambda _c, p=pid: (self.lines.pop(p, None), self._render()))
             self.table.setCellWidget(i, 4, btn)
         self._recalc()
@@ -122,10 +122,10 @@ class PurchasesPage(QWidget):
         pid = list(self.lines.keys())[row]
         it = self.lines[pid]
         if col == 2:
-            v, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, 10**9, 2)
+            v, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, 10**9, 3)
             if ok: it["qty"] = v
         elif col == 1:
-            v, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر شراء {it['name']}:", it["price"], 0, 10**9, 2)
+            v, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر شراء {it['name']}:", it["price"], 0, 10**9, 3)
             if ok: it["price"] = v
         self._render()
 

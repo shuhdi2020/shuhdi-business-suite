@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """قاعدة البيانات SQLite — المخطط الكامل + دليل حسابات افتراضي + أدوار.
 لا توجد بيانات تجريبية للعمليات (لا أصناف ولا فواتير وهمية)؛ فقط
-دليل حسابات وأدوار وعملة أساسية SDG.
+دليل حسابات وأدوار وعملة أساسية LYD (دينار ليبي، 3 خانات عشرية).
+حقول بطاقة العميل من مواصفة دلفي: المنطقة، المندوب، الباركود، نوع الزبون
+(عام/خاص)، نوع البيع (قطاعي/جملة1/جملة2/تكلفة)، خصم مكتسب/مسموح به،
+تصنيف مورد/زبون. إشارة رصيد أول المدة (دلفي): سالب = العميل مدين لنا
+(نطالبه)، موجب = العميل دائن (يطالبنا).
 """
 import sqlite3, json
 from pathlib import Path
@@ -23,18 +27,27 @@ CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT, name T
 CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id),
   qty_change REAL NOT NULL, cost REAL DEFAULT 0, ref_type TEXT, ref_id INTEGER, note TEXT, created_at TEXT DEFAULT (datetime('now')), user_id INTEGER);
 CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
-  opening_balance REAL DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
+  opening_balance REAL DEFAULT 0, region TEXT, sales_rep TEXT, barcode TEXT, landline TEXT, email TEXT,
+  start_date TEXT, notes TEXT, customer_type TEXT DEFAULT 'عام', sale_type TEXT DEFAULT 'قطاعي',
+  earned_discount REAL DEFAULT 0, allowed_discount REAL DEFAULT 0, is_supplier INTEGER DEFAULT 0,
+  is_customer INTEGER DEFAULT 1, credit_limit REAL DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, code TEXT,
+  category TEXT, purchase_date TEXT, purchase_value REAL DEFAULT 0, current_value REAL DEFAULT 0,
+  location TEXT, note TEXT, created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS employees(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT,
+  job TEXT, salary REAL DEFAULT 0, hire_date TEXT, note TEXT, active INTEGER DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
   opening_balance REAL DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS sales_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, customer_id INTEGER,
   date TEXT DEFAULT (date('now')), subtotal REAL DEFAULT 0, discount REAL DEFAULT 0, total REAL DEFAULT 0,
-  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'SDG',
+  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'LYD',
   exchange_rate REAL DEFAULT 1, status TEXT DEFAULT 'posted', user_id INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS sales_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES sales_invoices(id),
   product_id INTEGER, name TEXT, qty REAL, price REAL, cost REAL, discount REAL DEFAULT 0, total REAL);
 CREATE TABLE IF NOT EXISTS purchase_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, supplier_id INTEGER,
   date TEXT DEFAULT (date('now')), subtotal REAL DEFAULT 0, discount REAL DEFAULT 0, expenses REAL DEFAULT 0, total REAL DEFAULT 0,
-  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'SDG',
+  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'LYD',
   exchange_rate REAL DEFAULT 1, status TEXT DEFAULT 'posted', user_id INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS purchase_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES purchase_invoices(id),
   product_id INTEGER, name TEXT, qty REAL, price REAL, total REAL);
@@ -45,7 +58,7 @@ CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT, party_
   amount REAL, direction TEXT, method TEXT DEFAULT 'cash', cashbox_id INTEGER, date TEXT DEFAULT (date('now')),
   ref_type TEXT, ref_id INTEGER, note TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS cashboxes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, opening_balance REAL DEFAULT 0,
-  balance REAL DEFAULT 0, currency TEXT DEFAULT 'SDG');
+  balance REAL DEFAULT 0, currency TEXT DEFAULT 'LYD');
 CREATE TABLE IF NOT EXISTS cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, cashbox_id INTEGER NOT NULL,
   amount REAL, direction TEXT, kind TEXT, ref_type TEXT, ref_id INTEGER, date TEXT DEFAULT (datetime('now')), note TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS vouchers(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, kind TEXT NOT NULL,
@@ -98,19 +111,42 @@ def connect(path=None):
     con = sqlite3.connect(str(p)); con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON"); return con
 
+CUSTOMER_COLUMNS = {
+    "region": "TEXT", "sales_rep": "TEXT", "barcode": "TEXT", "landline": "TEXT",
+    "email": "TEXT", "start_date": "TEXT", "notes": "TEXT",
+    "customer_type": "TEXT DEFAULT 'عام'", "sale_type": "TEXT DEFAULT 'قطاعي'",
+    "earned_discount": "REAL DEFAULT 0", "allowed_discount": "REAL DEFAULT 0",
+    "is_supplier": "INTEGER DEFAULT 0", "is_customer": "INTEGER DEFAULT 1",
+    "credit_limit": "REAL DEFAULT 0",
+}
+
+def _migrate(con):
+    """إضافة أعمدة بطاقة العميل (دلفي) إن كانت قاعدة البيانات قديمة."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
+    for col, ddl in CUSTOMER_COLUMNS.items():
+        if col not in have:
+            con.execute(f"ALTER TABLE customers ADD COLUMN {col} {ddl}")
+    for tbl, ddl in (("assets", """(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, code TEXT,
+  category TEXT, purchase_date TEXT, purchase_value REAL DEFAULT 0, current_value REAL DEFAULT 0,
+  location TEXT, note TEXT, created_at TEXT DEFAULT (datetime('now')))"""),
+                     ("employees", """(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT,
+  job TEXT, salary REAL DEFAULT 0, hire_date TEXT, note TEXT, active INTEGER DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now')))""")):
+        con.execute(f"CREATE TABLE IF NOT EXISTS {tbl} {ddl}")
+
 def init_db(path=None):
-    con = connect(path); cur = con.cursor(); cur.executescript(SCHEMA)
+    con = connect(path); cur = con.cursor(); cur.executescript(SCHEMA); _migrate(con)
     for code, name, typ in DEFAULT_ACCOUNTS:
         cur.execute("INSERT OR IGNORE INTO chart_of_accounts(code,name,type) VALUES(?,?,?)", (code, name, typ))
     for name, perms in DEFAULT_ROLES.items():
         cur.execute("INSERT OR IGNORE INTO roles(name,permissions) VALUES(?,?)", (name, json.dumps(perms, ensure_ascii=False)))
-    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('SDG','الجنيه السوداني',1)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('LYD','الدينار الليبي',1)")
     cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('USD','الدولار الأمريكي',0)")
-    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('SAR','الريال السعودي',0)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('EUR','اليورو',0)")
     cur.execute("INSERT OR IGNORE INTO warehouses(name) VALUES('المخزن الرئيسي')")
     cur.execute("INSERT OR IGNORE INTO cashboxes(name,opening_balance,balance) VALUES('الصندوق الرئيسي',0,0)")
-    defaults = {"store_name":"شُهدي لإدارة الأعمال","base_currency":BASE_CURRENCY,"setup_done":"0",
-                "thermal_printer":"","a4_printer":"","receipt_footer":"شكراً لتعاملكم معنا — إدارة ذكية لأعمالك."}
+    defaults = {"store_name":"","base_currency":BASE_CURRENCY,"setup_done":"0",
+                "thermal_printer":"","a4_printer":"","receipt_footer":"شكراً لتعاملكم معنا"}
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
     con.commit(); return con

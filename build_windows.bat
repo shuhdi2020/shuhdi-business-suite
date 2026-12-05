@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
-REM  بناء SHUHDI BUSINESS SUITE — Windows فقط
-REM  يخرج الملف: dist\SHUHDI-Business-Suite.exe
+REM  بناء TradingSystem — Windows فقط
+REM  يخرج الملف: dist\TradingSystem.exe
 REM  يُشغَّل من جذر المشروع. يتطلب Python 3.11+ واتصال إنترنت
 REM  لتثبيت الاعتماديات أول مرة فقط.
 REM  ملاحظة: لا يمكن بناء EXE ويندوز على Linux/macOS.
@@ -53,13 +53,13 @@ if errorlevel 1 (
 
 REM --- البناء ---
 echo [3/3] بناء EXE (قد يستغرق بضع دقائق)...
-python -m PyInstaller shuhdi.spec --noconfirm --clean
+python -m PyInstaller delphi.spec --noconfirm --clean
 if errorlevel 1 (
     echo [خطأ] فشل البناء. راجع رسائل PyInstaller أعلاه.
     exit /b 1
 )
 
 echo.
-echo [تم] الملف التنفيذي: dist\SHUHDI-Business-Suite.exe
-echo بيانات المستخدم تُحفظ في %%APPDATA%%\ShuhdiBusinessSuite\data.db (خارج EXE).
+echo [تم] الملف التنفيذي: dist\TradingSystem.exe
+echo بيانات المستخدم تُحفظ في %%APPDATA%%\TradingSystem\data.db (خارج EXE).
 endlocal
