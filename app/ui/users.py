@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """إدارة المستخدمين والأدوار — إضافة/تعديل/تعطيل مستخدم، تغيير كلمة المرور،
-تعديل صلاحيات الأدوار، وسجل عمليات (audit_log) للعرض فقط.
+إنشاء الأدوار المخصصة وإعادة تسميتها وحذفها، تعديل صلاحيات الأدوار،
+وسجل عمليات (audit_log) للعرض فقط.
 
 ملاحظة: عمليات المستخدمين والأدوار SQL مباشر على جدولي users/roles فقط،
 وهي خارج نطاق الحظر (المخزون/الصندوق/القيود) الذي يبقى عبر services حصراً.
@@ -55,6 +56,10 @@ KNOWN_PERMISSIONS = [
     "counts.*", "counts.create", "counts.approve",
     "users.manage", "settings.manage",
 ]
+
+# الأدوار الأساسية الخمسة: لا يمكن حذفها أو إعادة تسميتها أبداً.
+# الأدوار المخصصة التي ينشئها المدير فقط هي القابلة للحذف وإعادة التسمية.
+BUILTIN_ROLES = {"admin", "accountant", "cashier", "storekeeper", "custom"}
 
 
 class _UserDialog(QDialog):
@@ -120,6 +125,35 @@ class _RoleDialog(QDialog):
                 if self.list.item(i).checkState() == Qt.Checked]
 
 
+class _NewRoleDialog(QDialog):
+    """حوار إنشاء دور جديد: الاسم + قائمة الصلاحيات."""
+
+    def __init__(self, con, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("إضافة دور جديد")
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("اسم الدور (مثال: مشرف مبيعات)")
+        form.addRow("اسم الدور:", self.name)
+        layout.addLayout(form)
+        self.list = QListWidget()
+        for perm in KNOWN_PERMISSIONS:
+            item = QListWidgetItem(perm)
+            item.setCheckState(Qt.Unchecked)
+            self.list.addItem(item)
+        layout.addWidget(QLabel("حدّد الصلاحيات الممنوحة لهذا الدور:"))
+        layout.addWidget(self.list)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_permissions(self):
+        return [self.list.item(i).text() for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
+
+
 class UsersWidget(QWidget):
     """شاشة إدارة المستخدمين والأدوار وسجل العمليات."""
 
@@ -154,6 +188,15 @@ class UsersWidget(QWidget):
         self.role_btn = QPushButton("تعديل صلاحيات دور")
         self.role_btn.clicked.connect(self._on_edit_role)
         bar.addWidget(self.role_btn)
+        self.add_role_btn = QPushButton("إضافة دور")
+        self.add_role_btn.clicked.connect(self._on_add_role)
+        bar.addWidget(self.add_role_btn)
+        self.rename_role_btn = QPushButton("إعادة تسمية دور")
+        self.rename_role_btn.clicked.connect(self._on_rename_role)
+        bar.addWidget(self.rename_role_btn)
+        self.del_role_btn = QPushButton("حذف دور")
+        self.del_role_btn.clicked.connect(self._on_delete_role)
+        bar.addWidget(self.del_role_btn)
         bar.addStretch()
         layout.addLayout(bar)
 
@@ -360,4 +403,96 @@ class UsersWidget(QWidget):
                          (json.dumps(dlg.selected_permissions(), ensure_ascii=False), role))
         self.con.commit()
         QMessageBox.information(self, "الدور", f"تم حفظ صلاحيات الدور {role}.")
+        self.refresh()
+
+    def _pick_role(self, title, label):
+        """اختيار دور من القائمة، أو None إن ألغى المستخدم."""
+        from PySide6.QtWidgets import QInputDialog
+        roles = [r["name"] for r in self.con.execute("SELECT name FROM roles ORDER BY name")]
+        role, ok = QInputDialog.getItem(self, title, label, roles, 0, False)
+        if not ok or not role:
+            return None
+        return role
+
+    def _on_add_role(self):
+        if not self._need_perm():
+            return
+        dlg = _NewRoleDialog(self.con, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        name = dlg.name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "بيانات ناقصة", "اسم الدور مطلوب.")
+            return
+        exists = self.con.execute("SELECT name FROM roles WHERE name=?", (name,)).fetchone()
+        if exists:
+            QMessageBox.warning(self, "الدور", f"الدور {name} موجود بالفعل — اختر اسماً آخر.")
+            return
+        self.con.execute("INSERT INTO roles(name, permissions) VALUES(?, ?)",
+                         (name, json.dumps(dlg.selected_permissions(), ensure_ascii=False)))
+        self.con.commit()
+        QMessageBox.information(self, "الدور", f"تم إنشاء الدور {name}.")
+        self.refresh()
+
+    def _on_rename_role(self):
+        if not self._need_perm():
+            return
+        from PySide6.QtWidgets import QInputDialog
+        role = self._pick_role("إعادة تسمية دور", "اختر الدور:")
+        if not role:
+            return
+        if role in BUILTIN_ROLES:
+            QMessageBox.warning(self, "الدور", f"الدور {role} من الأدوار الأساسية ولا يمكن إعادة تسميته.")
+            return
+        new_name, ok = QInputDialog.getText(self, "إعادة تسمية دور", f"الاسم الجديد للدور {role}:")
+        if not ok:
+            return
+        new_name = (new_name or "").strip()
+        if not new_name:
+            QMessageBox.warning(self, "بيانات ناقصة", "اسم الدور مطلوب.")
+            return
+        if new_name == role:
+            return
+        clash = self.con.execute("SELECT name FROM roles WHERE name=?", (new_name,)).fetchone()
+        if clash:
+            QMessageBox.warning(self, "الدور", f"الدور {new_name} موجود بالفعل — اختر اسماً آخر.")
+            return
+        try:
+            self.con.execute("UPDATE roles SET name=? WHERE name=?", (new_name, role))
+            self.con.execute("UPDATE users SET role=? WHERE role=?", (new_name, role))
+            self.con.commit()
+        except Exception as exc:  # noqa: BLE001
+            self.con.rollback()
+            QMessageBox.critical(self, "خطأ", f"تعذّر إعادة تسمية الدور: {exc}")
+            return
+        if self.user and self.user.get("role") == role:
+            self.user["role"] = new_name
+            self.set_user(self.user)
+        QMessageBox.information(
+            self, "الدور", f"تمت إعادة تسمية الدور {role} إلى {new_name}، ويسري فوراً على مستخدميه.")
+        self.refresh()
+
+    def _on_delete_role(self):
+        if not self._need_perm():
+            return
+        role = self._pick_role("حذف دور", "اختر الدور:")
+        if not role:
+            return
+        if role in BUILTIN_ROLES:
+            QMessageBox.warning(self, "الدور", f"الدور {role} من الأدوار الأساسية ولا يمكن حذفه.")
+            return
+        assigned = self.con.execute(
+            "SELECT COUNT(*) FROM users WHERE role=?", (role,)).fetchone()[0]
+        if assigned:
+            QMessageBox.warning(
+                self, "الدور",
+                f"لا يمكن حذف الدور {role} — ما زال {assigned} مستخدم مسند إليه. "
+                "انقل هؤلاء المستخدمين إلى دور آخر أولاً ثم أعد المحاولة.")
+            return
+        answer = QMessageBox.question(self, "تأكيد الحذف", f"هل تريد حذف الدور {role}؟")
+        if answer != QMessageBox.Yes:
+            return
+        self.con.execute("DELETE FROM roles WHERE name=?", (role,))
+        self.con.commit()
+        QMessageBox.information(self, "الدور", f"تم حذف الدور {role}.")
         self.refresh()
