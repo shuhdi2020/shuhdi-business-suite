@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""معالج الإعداد الأولي: اسم المحل، العملة، الطابعة، إنشاء المدير admin/admin123."""
+"""معالج الإعداد الأولي: اسم المحل، العملة، الطابعة، إنشاء حساب المدير.
+
+لا توجد كلمة مرور افتراضية: يختار المستخدم اسم المستخدم وكلمة المرور
+الخاصين بحساب المدير أثناء الإعداد الأولي."""
 from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QFormLayout, QLineEdit,
                                QComboBox, QLabel, QMessageBox)
 from PySide6.QtCore import Qt
@@ -45,12 +48,23 @@ class SetupWizard(QWizard):
         p2.setLayout(f2)
         self.addPage(p2)
 
-        p3 = _Page("حساب المدير", "سيُنشأ حساب المدير admin وسيُجبر على تغيير كلمة المرور عند أول دخول")
+        p3 = _Page("حساب المدير", "اختر اسم المستخدم وكلمة المرور الخاصة بك — لا توجد كلمة مرور افتراضية")
         f3 = QFormLayout()
         self.admin_name = QLineEdit("مدير النظام")
-        info = QLabel("اسم المستخدم: admin\nكلمة المرور الافتراضية: admin123\n(تُغيَّر إجبارياً عند أول دخول)")
+        self.admin_username = QLineEdit()
+        self.admin_username.setPlaceholderText("اسم المستخدم (إلزامي)")
+        self.admin_password = QLineEdit()
+        self.admin_password.setEchoMode(QLineEdit.Password)
+        self.admin_password.setPlaceholderText("كلمة المرور (6 أحرف على الأقل)")
+        self.admin_password2 = QLineEdit()
+        self.admin_password2.setEchoMode(QLineEdit.Password)
+        self.admin_password2.setPlaceholderText("تأكيد كلمة المرور")
         f3.addRow("الاسم الكامل:", self.admin_name)
-        lay3 = QVBoxLayout(); lay3.addLayout(f3); lay3.addWidget(info)
+        f3.addRow("اسم المستخدم:", self.admin_username)
+        f3.addRow("كلمة المرور:", self.admin_password)
+        f3.addRow("تأكيد كلمة المرور:", self.admin_password2)
+        lay3 = QVBoxLayout(); lay3.addLayout(f3)
+        lay3.addWidget(QLabel("احفظ اسم المستخدم وكلمة المرور في مكان آمن — لا يمكن استرجاعهما من البرنامج."))
         p3.setLayout(lay3)
         self.addPage(p3)
 
@@ -61,16 +75,34 @@ class SetupWizard(QWizard):
 
     def accept(self):
         name = self.store_name.text().strip()  # اختياري — بدون اسم إلى حين الاتفاق عليه
+        # حساب المدير يُنشأ فقط إن لم يوجد أي مستخدم بعد — لا حساب افتراضي إطلاقاً
+        has_users = self.con.execute("SELECT id FROM users LIMIT 1").fetchone() is not None
+        username = self.admin_username.text().strip()
+        password = self.admin_password.text()
+        password2 = self.admin_password2.text()
+        if not has_users:
+            if not username:
+                QMessageBox.warning(self, "بيانات ناقصة", "أدخل اسم المستخدم لحساب المدير.")
+                return
+            if len(password) < 6:
+                QMessageBox.warning(self, "كلمة المرور", "كلمة المرور يجب أن تكون 6 أحرف على الأقل.")
+                return
+            if password != password2:
+                QMessageBox.warning(self, "كلمة المرور", "كلمتا المرور غير متطابقتين.")
+                return
+            if self.con.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
+                QMessageBox.warning(self, "اسم المستخدم", f"اسم المستخدم {username} موجود بالفعل — اختر اسماً آخر.")
+                return
         try:
             set_setting(self.con, "store_name", name)
             set_setting(self.con, "base_currency", self.currency.currentText())
             set_setting(self.con, "thermal_printer", self.thermal.text().strip())
             set_setting(self.con, "a4_printer", self.a4.text().strip())
             set_setting(self.con, "receipt_footer", self.footer.text().strip())
-            existing = self.con.execute("SELECT id FROM users WHERE username='admin'").fetchone()
-            if not existing:
-                create_user(self.con, "admin", "admin123", self.admin_name.text().strip() or "مدير النظام",
-                            "admin", must_change=1)
+            if not has_users:
+                create_user(self.con, username, password,
+                            self.admin_name.text().strip() or "مدير النظام",
+                            "admin", must_change=0)
                 self.con.commit()
             set_setting(self.con, "setup_done", "1")
         except Exception as e:

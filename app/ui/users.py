@@ -66,7 +66,7 @@ class _UserDialog(QDialog):
         self._is_new = user_row is None
         form = QFormLayout(self)
         self.username = QLineEdit(user_row["username"] if user_row else "")
-        self.username.setEnabled(self._is_new)
+        # اسم المستخدم قابل للتغيير من داخل البرنامج أيضاً — إضافةً وتعديلاً
         form.addRow("اسم المستخدم:", self.username)
         self.full_name = QLineEdit(user_row["full_name"] or "" if user_row else "")
         form.addRow("الاسم الكامل:", self.full_name)
@@ -264,10 +264,19 @@ class UsersWidget(QWidget):
         dlg = _UserDialog(self.con, row, self)
         if dlg.exec() != QDialog.Accepted:
             return
+        new_username = dlg.username.text().strip()
+        if not new_username:
+            QMessageBox.warning(self, "بيانات ناقصة", "اسم المستخدم مطلوب.")
+            return
+        clash = self.con.execute(
+            "SELECT id FROM users WHERE username=? AND id<>?", (new_username, row["id"])).fetchone()
+        if clash:
+            QMessageBox.warning(self, "اسم المستخدم", f"اسم المستخدم {new_username} مستخدم بالفعل — اختر اسماً آخر.")
+            return
         try:
             self.con.execute(
-                "UPDATE users SET full_name=?, role=?, must_change_password=?, active=? WHERE id=?",
-                (dlg.full_name.text().strip(), dlg.role.currentText(),
+                "UPDATE users SET username=?, full_name=?, role=?, must_change_password=?, active=? WHERE id=?",
+                (new_username, dlg.full_name.text().strip(), dlg.role.currentText(),
                  1 if dlg.must_change.isChecked() else 0,
                  1 if dlg.active.isChecked() else 0, row["id"]))
             if dlg.password.text():
@@ -280,6 +289,9 @@ class UsersWidget(QWidget):
             self.con.rollback()
             QMessageBox.critical(self, "خطأ", f"تعذّر تعديل المستخدم: {exc}")
             return
+        # إن غيّر المستخدم الحالي اسمه، يسري من تسجيل الدخول التالي
+        if self.user and row["id"] == self.user.get("id"):
+            self.user["username"] = new_username
         QMessageBox.information(self, "مستخدم", "تم حفظ التعديلات.")
         self.refresh()
 
