@@ -9,8 +9,8 @@
 2. بناء النافذة الرئيسية كاملة وكل صفحاتها الاثنتي عشرة دون أي صفحة بديلة.
 3. بناء كل صفحة على حدة واستدعاء refresh() دون استثناء.
 4. تدفق نقطة البيع الأساسي (إضافة صنف للسلة + الإجماليات) دون اعتماد البيع.
-5. بطاقة العميل: حفظ عميل بحقول دلفي كاملة (هاتف بدون صفر، رصيد أول مدة سالب)
-   وظهوره في الجدول بالرصيد الصحيح.
+5. بطاقة العميل: حفظ عميل بحقول دلفي كاملة (الهاتف يُحفظ بصفره الأول،
+   رصيد أول مدة سالب) وظهوره في الجدول بالرصيد الصحيح.
 6. عدم وجود أي نص «قيد التطوير» أو أي إشارة لاسم تجاري/شعار في الواجهات.
 """
 import os
@@ -74,7 +74,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
     def test_main_window_builds_all_pages(self):
         from app.ui.main_window import MainWindow
         win = MainWindow(self.con, dict(ADMIN))
-        self.assertEqual(win.nav.count(), 12)
+        self.assertFalse(hasattr(win, "nav"), "القائمة الجانبية المخفية أُزيلت")
         self.assertEqual(win.stack.count(), 12)
         expected = ["الشاشة الرئيسية", "نقطة بيع", "المشتريات", "بطاقة صنف", "بطاقة عميل",
                     "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
@@ -85,15 +85,23 @@ class ScreensSmokeTestCase(unittest.TestCase):
             self.assertIsNotNone(page)
             self.assertNotIn("Placeholder", type(page).__name__)
             self.assertNotIn("قيد التطوير", page.__class__.__module__)
-        # شريط القوائم العلوي (دلفي) موجود بأسمائه
+        # شريط القوائم العلوي موجود بأسمائه — بلا قوائم مكررة وبلا «بنود العمل» الميتة
         menus = [a.text() for a in win.menuBar().actions()]
         for name in ("حركة الفواتير", "عملاء", "المصروفات", "الأصول", "الموظفين",
-                     "المعاملات المالية", "التقارير", "القوائم", "الصلاحيات",
-                     "الحاسبة", "بنود العمل", "حول", "خدمات الصيانة", "خروج"):
+                     "التقارير", "الصلاحيات", "الحاسبة", "حول", "خدمات الصيانة", "خروج"):
             self.assertIn(name, menus)
+        for name in ("المعاملات المالية", "القوائم", "بنود العمل"):
+            self.assertNotIn(name, menus)
+        # شريط الأدوات: زر واحد لكل صفحة — بلا تكرار
+        from PySide6.QtWidgets import QToolBar
+        toolbars = win.findChildren(QToolBar)
+        self.assertEqual(len(toolbars), 1)
+        labels = [a.text() for a in toolbars[0].actions() if a.text()]
+        self.assertEqual(len(labels), 9)
+        self.assertEqual(len(labels), len(set(labels)), "أزرار شريط الأدوات مكررة")
         # التنقل بين كل الصفحات دون استثناء
-        for i in range(win.nav.count()):
-            win.nav.setCurrentRow(i)
+        for title in expected:
+            win.show_page(title)
             self.app.processEvents()
         win.close()
 
@@ -128,7 +136,13 @@ class ScreensSmokeTestCase(unittest.TestCase):
     def test_pos_cart_and_totals(self):
         from app.ui.pos import POSPage
         pos = POSPage(self.con, dict(ADMIN))
-        self.assertEqual(pos.lines_table.columnCount(), 9)  # أعمدة دلفي التسعة
+        self.assertEqual(pos.lines_table.columnCount(), 9)  # تسعة أعمدة
+        headers = [pos.lines_table.horizontalHeaderItem(c).text()
+                   for c in range(pos.lines_table.columnCount())]
+        self.assertEqual(headers[2], "الكود")
+        self.assertEqual(headers[3], "الكمية بالقطعة")
+        self.assertEqual(headers[5], "الكمية بالصندوق")
+        self.assertEqual(headers[8], "الوحدة")
         self.assertGreaterEqual(pos.grid.count(), 1)  # شبكة الأصناف السريعة
         row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
         pos._add_to_cart(dict(row))
@@ -136,7 +150,14 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(len(pos.cart), 1)
         subtotal, total = pos._totals()
         self.assertEqual(total, 300)
-        self.assertIn("300.000", pos.total_big.text())
+        self.assertIn("300.00", pos.total_big.text())  # SDG بخانتين
+        # أزرار الدفع السريع نسبية للإجمالي (300): الدقيق + التقريب لأعلى
+        self.assertEqual(pos._quick_btns["exact"].text(), "300.00")
+        self.assertEqual(pos._quick_btns["up100"].text(), "400.00")
+        self.assertEqual(pos._quick_btns["up500"].text(), "500.00")
+        self.assertEqual(pos._quick_btns["up1000"].text(), "1,000.00")
+        pos._quick_pay("up500")
+        self.assertEqual(pos.paid.value(), 500)
         # رسالة تأكيد البيع الآجل (دلفي) موجودة حرفياً
         from app.ui.pos import CREDIT_CONFIRM_MSG
         self.assertIn("المدفوع لا يساوي إجمالي الفاتورة", CREDIT_CONFIRM_MSG)
@@ -150,7 +171,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(len(card._side_buttons), 15)  # 15 زر كشوفات
         card._add()
         card.f_name.setText("عبدالرحمن الجنيدي")
-        card.f_phone.setText("091245697")  # بصفر أول — يجب أن يُحفظ بدونه
+        card.f_phone.setText("091245697")  # بصفر أول — يجب أن يُحفظ كما هو
         card.f_region.setCurrentText("مصراتة")
         card.f_rep.setCurrentText("سليم")
         card.f_opening.setValue(-450)  # مدين لنا 450
@@ -158,7 +179,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         card._save()
         self.assertEqual(card.table.rowCount(), 1)
         row = self.con.execute("SELECT * FROM customers WHERE name=?", ("عبدالرحمن الجنيدي",)).fetchone()
-        self.assertEqual(row["phone"], "91245697")  # بدون صفر
+        self.assertEqual(row["phone"], "091245697")  # الصفر الأول محفوظ
         self.assertEqual(row["sale_type"], "جملة 1")
         self.assertEqual(row["region"], "مصراتة")
         self.assertEqual(row["sales_rep"], "سليم")
@@ -166,6 +187,27 @@ class ScreensSmokeTestCase(unittest.TestCase):
         # ترقيم الفواتير في نقطة البيع يبدأ 97000001
         from app.ui.pos import _invoice_number
         self.assertEqual(_invoice_number(self.con), "97000001")
+
+    # -- 7. التقارير تستخدم عملة النظام وخاناتها (SDG بخانتين) --
+    def test_reports_use_base_currency(self):
+        from app.ui.reports import ReportsWidget
+        s.create_sale(self.con, None, [(self.pid, 2, 150)], paid=300)
+        page = ReportsWidget(self.con, dict(ADMIN))
+        headers, rows, totals = page._run_report("sales", "2000-01-01", "2100-01-01")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][5], "300.00")  # الإجمالي بخانتين
+        self.assertIn("300.00 SDG", totals["إجمالي المبيعات"])
+
+    # -- 8. الشاشة الرئيسية: ملخص اليوم فوق زري البيع والترجيع --
+    def test_dashboard_shows_summary_and_buttons(self):
+        from app.ui.dashboard import DashboardPage
+        page = DashboardPage(self.con, dict(ADMIN))
+        self.assertIsNotNone(page.summary)
+        self.assertEqual(page.summary.cards["sales_today"].text(), "0.00 SDG")
+        self.assertEqual(page.summary.cards["cash"].text(), "0.00 SDG")
+        self.assertIn("SDG", page.hint.text())
+        self.assertTrue(page.pos_btn.isEnabled())
+        self.assertTrue(page.ret_btn.isEnabled())
 
     # -- 6. لا نص «قيد التطوير» ولا اسم/شعار في الواجهات --
     def test_no_placeholder_text_or_brand_in_ui(self):

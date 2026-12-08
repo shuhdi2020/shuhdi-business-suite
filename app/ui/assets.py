@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDoubleSpinBox, QDateEdit)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_asset
+from ..config import BASE_CURRENCY, currency_decimals
+from ..database import get_setting
 from .theme import fmt_money, align_numbers, fit_table
 
 
@@ -28,9 +30,9 @@ class AssetDialog(QDialog):
             self.date.setDate(QDate.fromString(asset["purchase_date"], "yyyy-MM-dd"))
         else:
             self.date.setDate(QDate.currentDate())
-        self.buy = QDoubleSpinBox(); self.buy.setRange(0, 10**12); self.buy.setDecimals(3)
+        self.buy = QDoubleSpinBox(); self.buy.setRange(0, 10**12); self.buy.setDecimals(currency_decimals(get_setting(con, 'base_currency', BASE_CURRENCY) or BASE_CURRENCY))
         self.buy.setValue(asset["purchase_value"] if asset else 0)
-        self.current = QDoubleSpinBox(); self.current.setRange(0, 10**12); self.current.setDecimals(3)
+        self.current = QDoubleSpinBox(); self.current.setRange(0, 10**12); self.current.setDecimals(currency_decimals(get_setting(con, 'base_currency', BASE_CURRENCY) or BASE_CURRENCY))
         self.current.setValue(asset["current_value"] if asset else 0)
         self.location = QLineEdit(asset["location"] or "" if asset else "")
         self.note = QLineEdit(asset["note"] or "" if asset else "")
@@ -71,6 +73,13 @@ class AssetDialog(QDialog):
 
 
 class AssetsPage(QWidget):
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -109,13 +118,13 @@ class AssetsPage(QWidget):
         for i, r in enumerate(rows):
             total += r["current_value"] or 0
             vals = [r["name"], r["code"] or "", r["category"] or "", r["purchase_date"] or "",
-                    fmt_money(r["purchase_value"]), fmt_money(r["current_value"]), r["location"] or ""]
+                    fmt_money(r["purchase_value"], self._cur()), fmt_money(r["current_value"], self._cur()), r["location"] or ""]
             for j, v in enumerate(vals):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (4, 5))
         fit_table(self.table, 0)
-        self.total_label.setText(f"إجمالي القيمة الحالية: {fmt_money(total)}")
+        self.total_label.setText(f"إجمالي القيمة الحالية: {fmt_money(total, self._cur())}")
 
     def _selected_id(self):
         row = self.table.currentRow()

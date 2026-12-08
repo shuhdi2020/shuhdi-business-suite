@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """السمة الموحدة والصلاحيات والتنسيقات المشتركة."""
 import json
-from ..config import COLORS, FONT_FAMILY
+from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals
 
 
 def _perm_list(user):
@@ -50,11 +50,23 @@ def has_perm(user, perm):
     return prefix in perms
 
 
-def fmt_money(value, currency="LYD"):
+def fmt_money(value, currency=BASE_CURRENCY):
+    """مبلغ منسق مع رمز العملة؛ عدد الخانات العشرية يتبع العملة
+    (SDG بخانتين، LYD بثلاث، وباقي العملات بخانتين)."""
     try:
-        return f"{float(value or 0):,.3f} {currency}"
+        dec = currency_decimals(currency)
+        return f"{float(value or 0):,.{dec}f} {currency}"
     except Exception:
-        return f"0.000 {currency}"
+        return f"0.00 {currency}"
+
+
+def fmt_amount(value, currency=BASE_CURRENCY):
+    """مبلغ منسق بلا رمز عملة؛ عدد الخانات يتبع العملة (لعرض الأرقام في الجداول)."""
+    try:
+        dec = currency_decimals(currency)
+        return f"{float(value or 0):,.{dec}f}"
+    except Exception:
+        return "0.00"
 
 
 def fmt_qty(value):

@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""شاشة البداية الزرقاء (على نمط الفيديو) + لوحة «ملخص اليوم» التي تعيش في التقارير."""
+"""الشاشة الرئيسية: ملخص اليوم (أرقام حقيقية) في الأعلى، وزرا البيع والترجيع
+الكبيران في شريط أزرق أسفلها — لا شاشة بداية فارغة."""
 from datetime import date, timedelta
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                QDateEdit, QPushButton, QTableWidget, QTableWidgetItem,
-                               QGridLayout, QGroupBox, QFrame)
+                               QGridLayout, QGroupBox, QFrame, QScrollArea)
 from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtCore import Qt, QDate
-from ..config import COLORS
+from ..config import COLORS, BASE_CURRENCY, currency_label
+from ..database import get_setting
 from ..services import dashboard, profit, low_stock
 from .theme import fmt_money, stat_card, align_numbers, fit_table
 
@@ -43,9 +45,9 @@ class SalesChart(QWidget):
 
 
 class SummaryPanel(QWidget):
-    """لوحة ملخص اليوم (كانت في الشاشة الرئيسية): أرقام حقيقية حسب الفترة،
-    رسم بياني، منخفض الكمية، آخر الفواتير. تعيش الآن في تبويب «ملخص اليوم»
-    داخل صفحة التقارير؛ الشاشة الرئيسية صارت شاشة بداية زرقاء فقط."""
+    """لوحة ملخص اليوم: أرقام حقيقية حسب الفترة، رسم بياني، منخفض الكمية،
+    آخر الفواتير. تعيش في الشاشة الرئيسية، ولها نسخة ثانية في تبويب
+    «ملخص اليوم» داخل صفحة التقارير."""
 
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
@@ -132,7 +134,7 @@ class SummaryPanel(QWidget):
         except Exception:
             d = {}
         cur = self.con.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()
-        curr = cur["value"] if cur else "LYD"
+        curr = cur["value"] if cur else BASE_CURRENCY
         for key, val in self.cards.items():
             val.setText(fmt_money(d.get(key, 0), curr))
         # بيانات الرسم: مبيعات يومية
@@ -161,10 +163,9 @@ class SummaryPanel(QWidget):
 
 
 class DashboardPage(QWidget):
-    """شاشة البداية على نمط الفيديو: شاشة زرقاء كاملة بعنوان ذهبي محايد
-    وزرين كبيرين (نقطة بيع أخضر / نقطة ترجيع أحمر) — بدون اسم وبدون شعار.
-    لوحة التحليلات (ملخص اليوم والرسم والجداول) انتقلت إلى تبويب «ملخص اليوم»
-    في صفحة التقارير."""
+    """الشاشة الرئيسية: ملخص اليوم (مبيعات اليوم، الربح، الصندوق، منخفض
+    الكمية، آخر الفواتير) في الأعلى، وزرا نقطة البيع والترجيع الكبيران
+    في شريط أزرق أسفلها — بدون اسم وبدون شعار."""
 
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
@@ -172,43 +173,47 @@ class DashboardPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        splash = QFrame()
-        splash.setStyleSheet(
+
+        # ملخص اليوم أولاً (قابل للتمرير)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        self.summary = SummaryPanel(con, user)
+        scroll.setWidget(self.summary)
+        lay.addWidget(scroll, 1)
+
+        # شريط أزرق أسفل الملخص: تلميح العملة + زرا البيع والترجيع
+        bar = QFrame()
+        bar.setStyleSheet(
             "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
             "stop:0 #0A2A5E, stop:1 #1F5FA8); border: none; }"
             "QLabel { background: transparent; color: white; }")
-        s_lay = QVBoxLayout(splash)
-        s_lay.setContentsMargins(20, 24, 20, 24)
-        s_lay.setSpacing(18)
-        s_lay.addStretch(1)
-        title = QLabel("نظام التجارة والمحاسبة")
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 34px; font-weight: bold; color: #E3C565;")
-        s_lay.addWidget(title)
-        hint = QLabel("العملة: الدينار الليبي (LYD) — 3 خانات عشرية")
-        hint.setAlignment(Qt.AlignCenter)
-        hint.setStyleSheet("font-size: 14px; color: #D6E4F5;")
-        s_lay.addWidget(hint)
-        s_lay.addSpacing(10)
+        b_lay = QVBoxLayout(bar)
+        b_lay.setContentsMargins(20, 14, 20, 16)
+        b_lay.setSpacing(10)
+        self.hint = QLabel("")
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.setStyleSheet("font-size: 14px; color: #D6E4F5;")
+        b_lay.addWidget(self.hint)
         btns = QHBoxLayout()
         btns.addStretch()
         self.pos_btn = QPushButton("نقطة بيع")
         self.pos_btn.setObjectName("gold")
-        self.pos_btn.setMinimumSize(260, 110)
+        self.pos_btn.setMinimumSize(260, 84)
         self.pos_btn.setStyleSheet("font-size: 22px; font-weight: bold;")
         self.pos_btn.clicked.connect(self._go_pos)
         btns.addWidget(self.pos_btn)
         btns.addSpacing(32)
         self.ret_btn = QPushButton("نقطة ترجيع")
         self.ret_btn.setObjectName("danger")
-        self.ret_btn.setMinimumSize(260, 110)
+        self.ret_btn.setMinimumSize(260, 84)
         self.ret_btn.setStyleSheet("font-size: 22px; font-weight: bold;")
         self.ret_btn.clicked.connect(self._go_returns)
         btns.addWidget(self.ret_btn)
         btns.addStretch()
-        s_lay.addLayout(btns)
-        s_lay.addStretch(1)
-        lay.addWidget(splash, 1)
+        b_lay.addLayout(btns)
+        lay.addWidget(bar)
+        self.refresh()
 
     def _go_pos(self):
         win = self.window()
@@ -222,7 +227,11 @@ class DashboardPage(QWidget):
 
     def set_user(self, user):
         self.user = user
+        self.summary.set_user(user)
 
     def refresh(self):
-        # شاشة البداية بلا بيانات دورية — لا شيء يُحدَّث هنا
-        return
+        if self.con is None:
+            return
+        cur = get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        self.hint.setText(f"العملة: {currency_label(cur)}")
+        self.summary.refresh()

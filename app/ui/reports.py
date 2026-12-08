@@ -40,14 +40,14 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals
     from ..database import init_db, get_setting
     from ..services import profit
     from ..models.accounting import trial_balance
     from .printing import table_html, print_html
     from .dashboard import SummaryPanel
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals
     from app.database import init_db, get_setting
     from app.services import profit
     from app.models.accounting import trial_balance
@@ -57,7 +57,7 @@ except ImportError:
 
 def _fmt(value, currency=BASE_CURRENCY):
     try:
-        return f"{float(value or 0):,.3f}"
+        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -197,6 +197,8 @@ class ReportsWidget(QWidget):
     # ---------- توليد التقارير ----------
     def _run_report(self, key, start, end):
         con = self.con
+        cur = get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        f = lambda v: _fmt(v, cur)  # تنسيق كل المبالغ بعملة النظام الحالية
         q = lambda sql, p=(): con.execute(sql, p).fetchall()
         if key == "sales":
             rows = q("""SELECT i.number, i.date, COALESCE(c.name,'—'), i.subtotal, i.discount,
@@ -207,9 +209,9 @@ class ReportsWidget(QWidget):
             total = sum(r["total"] for r in rows)
             return (["رقم الفاتورة", "التاريخ", "العميل", "المجموع الفرعي", "الخصم",
                      "الإجمالي", "المدفوع", "المتبقي", "الدفع"],
-                    [[r[0], r[1], r[2], _fmt(r[3]), _fmt(r[4]), _fmt(r[5]), _fmt(r[6]), _fmt(r[7]), r[8]]
+                    [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), r[8]]
                      for r in rows],
-                    {"عدد الفواتير": len(rows), "إجمالي المبيعات": _fmt(total) + " " + BASE_CURRENCY})
+                    {"عدد الفواتير": len(rows), "إجمالي المبيعات": f(total) + " " + cur})
         if key == "purchases":
             rows = q("""SELECT i.number, i.date, COALESCE(s.name,'—'), i.subtotal, i.discount,
                         i.expenses, i.total, i.paid, i.remaining
@@ -219,24 +221,24 @@ class ReportsWidget(QWidget):
             total = sum(r["total"] for r in rows)
             return (["رقم الفاتورة", "التاريخ", "المورد", "المجموع الفرعي", "الخصم",
                      "مصروفات", "الإجمالي", "المدفوع", "المتبقي"],
-                    [[r[0], r[1], r[2], _fmt(r[3]), _fmt(r[4]), _fmt(r[5]), _fmt(r[6]), _fmt(r[7]), _fmt(r[8])]
+                    [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), f(r[8])]
                      for r in rows],
-                    {"عدد الفواتير": len(rows), "إجمالي المشتريات": _fmt(total) + " " + BASE_CURRENCY})
+                    {"عدد الفواتير": len(rows), "إجمالي المشتريات": f(total) + " " + cur})
         if key == "profit":
             d = profit(con, start, end)
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", f"المبلغ ({BASE_CURRENCY})"],
-                    [[k, _fmt(v)] for k, v in rows],
-                    {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
+            return (["البند", f"المبلغ ({cur})"],
+                    [[k, f(v)] for k, v in rows],
+                    {"صافي الربح": f(d["net_profit"]) + " " + cur})
         if key == "stock_moves":
             rows = q("""SELECT m.created_at, p.name, m.qty_change, m.cost, m.ref_type, m.ref_id
                         FROM stock_movements m JOIN products p ON p.id=m.product_id
                         WHERE substr(m.created_at,1,10) BETWEEN ? AND ? ORDER BY m.created_at""",
                      (start, end))
             return (["التاريخ", "الصنف", "التغير", "التكلفة", "نوع المرجع", "رقم المرجع"],
-                    [[r[0], r[1], r[2], _fmt(r[3]), r[4] or "", r[5] or ""] for r in rows],
+                    [[r[0], r[1], r[2], f(r[3]), r[4] or "", r[5] or ""] for r in rows],
                     {"عدد الحركات": len(rows)})
         if key == "counts":
             rows = q("""SELECT c.number, c.kind, c.start_date, c.end_date, c.status,
@@ -245,7 +247,7 @@ class ReportsWidget(QWidget):
                         GROUP BY c.id ORDER BY c.id DESC""")
             return (["رقم الجرد", "النوع", "البداية", "النهاية", "الحالة",
                      "عدد الأصناف", "إجمالي الفرق", "قيمة الفرق"],
-                    [[r[0], r[1], r[2] or "", r[3] or "", r[4], r[5], r[6], _fmt(r[7])] for r in rows],
+                    [[r[0], r[1], r[2] or "", r[3] or "", r[4], r[5], r[6], f(r[7])] for r in rows],
                     {"عدد عمليات الجرد": len(rows)})
         if key == "best_sellers":
             rows = q("""SELECT l.name, SUM(l.qty), SUM(l.total)
@@ -253,7 +255,7 @@ class ReportsWidget(QWidget):
                         WHERE i.date BETWEEN ? AND ? AND i.status='posted'
                         GROUP BY l.product_id, l.name ORDER BY SUM(l.qty) DESC""", (start, end))
             return (["الصنف", "الكمية المباعة", "قيمة المبيعات"],
-                    [[r[0], r[1], _fmt(r[2])] for r in rows], {"عدد الأصناف": len(rows)})
+                    [[r[0], r[1], f(r[2])] for r in rows], {"عدد الأصناف": len(rows)})
         if key == "slow_moving":
             rows = q("""SELECT p.name, p.qty, p.avg_cost
                         FROM products p WHERE p.active=1 AND p.qty > 0 AND NOT EXISTS (
@@ -261,7 +263,7 @@ class ReportsWidget(QWidget):
                           WHERE l.product_id=p.id AND i.date BETWEEN ? AND ? AND i.status='posted')
                         ORDER BY p.qty DESC""", (start, end))
             return (["الصنف", "الكمية الحالية", "متوسط التكلفة"],
-                    [[r[0], r[1], _fmt(r[2])] for r in rows],
+                    [[r[0], r[1], f(r[2])] for r in rows],
                     {"أصناف راكدة (لم تُبع في الفترة)": len(rows)})
         if key == "customer_debts":
             rows = q("""SELECT COALESCE(c.name,'بدون عميل'), SUM(i.remaining), COUNT(i.id)
@@ -269,16 +271,16 @@ class ReportsWidget(QWidget):
                         WHERE i.status='posted' AND i.remaining > 0 GROUP BY i.customer_id ORDER BY 2 DESC""")
             total = sum(r[1] for r in rows)
             return (["العميل", "إجمالي الدين", "عدد الفواتير"],
-                    [[r[0], _fmt(r[1]), r[2]] for r in rows],
-                    {"إجمالي ديون العملاء": _fmt(total) + " " + BASE_CURRENCY})
+                    [[r[0], f(r[1]), r[2]] for r in rows],
+                    {"إجمالي ديون العملاء": f(total) + " " + cur})
         if key == "supplier_dues":
             rows = q("""SELECT COALESCE(s.name,'بدون مورد'), SUM(i.remaining), COUNT(i.id)
                         FROM purchase_invoices i LEFT JOIN suppliers s ON s.id=i.supplier_id
                         WHERE i.status='posted' AND i.remaining > 0 GROUP BY i.supplier_id ORDER BY 2 DESC""")
             total = sum(r[1] for r in rows)
             return (["المورد", "المستحق", "عدد الفواتير"],
-                    [[r[0], _fmt(r[1]), r[2]] for r in rows],
-                    {"إجمالي مستحقات الموردين": _fmt(total) + " " + BASE_CURRENCY})
+                    [[r[0], f(r[1]), r[2]] for r in rows],
+                    {"إجمالي مستحقات الموردين": f(total) + " " + cur})
         if key == "expenses_revenues":
             rows = q("""SELECT 'مصروف', title, amount, category, date FROM expenses WHERE date BETWEEN ? AND ?
                         UNION ALL
@@ -287,9 +289,9 @@ class ReportsWidget(QWidget):
             exp = sum(r[2] for r in rows if r[0] == "مصروف")
             rev = sum(r[2] for r in rows if r[0] == "إيراد")
             return (["النوع", "البيان", "المبلغ", "التصنيف", "التاريخ"],
-                    [[r[0], r[1], _fmt(r[2]), r[3] or "", r[4]] for r in rows],
-                    {"إجمالي المصروفات": _fmt(exp), "إجمالي الإيرادات": _fmt(rev),
-                     "الصافي": _fmt(rev - exp)})
+                    [[r[0], r[1], f(r[2]), r[3] or "", r[4]] for r in rows],
+                    {"إجمالي المصروفات": f(exp), "إجمالي الإيرادات": f(rev),
+                     "الصافي": f(rev - exp)})
         if key == "cash_moves":
             rows = q("""SELECT m.date, b.name, m.direction, m.kind, m.amount, m.note
                         FROM cash_movements m JOIN cashboxes b ON b.id=m.cashbox_id
@@ -297,27 +299,27 @@ class ReportsWidget(QWidget):
             inn = sum(r[4] for r in rows if r[2] == "in")
             out = sum(r[4] for r in rows if r[2] == "out")
             return (["التاريخ", "الصندوق", "الاتجاه", "النوع", "المبلغ", "ملاحظة"],
-                    [[r[0], r[1], "وارد" if r[2] == "in" else "صادر", r[3], _fmt(r[4]), r[5] or ""]
+                    [[r[0], r[1], "وارد" if r[2] == "in" else "صادر", r[3], f(r[4]), r[5] or ""]
                      for r in rows],
-                    {"وارد": _fmt(inn), "صادر": _fmt(out), "الصافي": _fmt(inn - out)})
+                    {"وارد": f(inn), "صادر": f(out), "الصافي": f(inn - out)})
         if key == "trial_balance":
             tb_rows, td, tc = trial_balance(con)
             diff = round(td - tc, 3)
             headers = ["رمز الحساب", "اسم الحساب", "النوع", "مدين", "دائن"]
-            data = [[r["code"], r["name"], r["type"], _fmt(r["debit"]), _fmt(r["credit"])]
+            data = [[r["code"], r["name"], r["type"], f(r["debit"]), f(r["credit"])]
                     for r in tb_rows]
-            data.append(["", "الإجمالي", "", _fmt(td), _fmt(tc)])
+            data.append(["", "الإجمالي", "", f(td), f(tc)])
             return (headers, data,
-                    {"إجمالي المدين": _fmt(td), "إجمالي الدائن": _fmt(tc),
+                    {"إجمالي المدين": f(td), "إجمالي الدائن": f(tc),
                      "الحالة": "متوازن ✓" if diff == 0 else f"غير متوازن — الفرق {diff}"})
         if key == "income":
             d = profit(con, start, end)
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", -d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", -d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", f"المبلغ ({BASE_CURRENCY})"],
-                    [[k, _fmt(v)] for k, v in rows],
-                    {"صافي الربح": _fmt(d["net_profit"]) + " " + BASE_CURRENCY})
+            return (["البند", f"المبلغ ({cur})"],
+                    [[k, f(v)] for k, v in rows],
+                    {"صافي الربح": f(d["net_profit"]) + " " + cur})
         if key == "balance_sheet":
             # ميزانية مبسطة على أساس واحد متسق: القيم الفعلية للأصول (مخزون فعلي + صندوق + عملاء)
             # مقابل الخصوم وحقوق الملكية المستمدة من ميزان المراجعة، مع تسوية بندين حقيقيين:
@@ -349,9 +351,9 @@ class ReportsWidget(QWidget):
                     ("", "", "مخزون افتتاحي غير مقيّد بقيد", unrecorded_opening),
                     ("إجمالي الأصول", assets, "إجمالي الخصوم وحقوق الملكية", total_le)]
             return (["الأصول", "المبلغ", "الخصوم وحقوق الملكية", "المبلغ"],
-                    [[a, _fmt(b) if b != "" else "", c, _fmt(e)] for a, b, c, e in rows],
-                    {"إجمالي الأصول": _fmt(assets),
-                     "إجمالي الخصوم وحقوق الملكية": _fmt(total_le),
+                    [[a, f(b) if b != "" else "", c, f(e)] for a, b, c, e in rows],
+                    {"إجمالي الأصول": f(assets),
+                     "إجمالي الخصوم وحقوق الملكية": f(total_le),
                      "الحالة": "متوازنة ✓" if assets == total_le
                               else f"فرق {round(assets - total_le, 3)}"})
         raise ValueError("تقرير غير معروف")

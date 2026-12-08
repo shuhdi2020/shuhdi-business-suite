@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDoubleSpinBox, QDateEdit, QCheckBox)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_employee
+from ..config import BASE_CURRENCY, currency_decimals
+from ..database import get_setting
 from .theme import fmt_money, align_numbers, fit_table
 
 
@@ -21,7 +23,7 @@ class EmployeeDialog(QDialog):
         self.name = QLineEdit(employee["name"] if employee else "")
         self.phone = QLineEdit(employee["phone"] or "" if employee else "")
         self.job = QLineEdit(employee["job"] or "" if employee else "")
-        self.salary = QDoubleSpinBox(); self.salary.setRange(0, 10**12); self.salary.setDecimals(3)
+        self.salary = QDoubleSpinBox(); self.salary.setRange(0, 10**12); self.salary.setDecimals(currency_decimals(get_setting(con, 'base_currency', BASE_CURRENCY) or BASE_CURRENCY))
         self.salary.setValue(employee["salary"] if employee else 0)
         self.hire = QDateEdit()
         self.hire.setDisplayFormat("yyyy-MM-dd")
@@ -71,6 +73,13 @@ class EmployeeDialog(QDialog):
 
 
 class EmployeesPage(QWidget):
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -109,14 +118,14 @@ class EmployeesPage(QWidget):
         for i, r in enumerate(rows):
             if r["active"]:
                 total += r["salary"] or 0
-            vals = [r["name"], r["phone"] or "", r["job"] or "", fmt_money(r["salary"]),
+            vals = [r["name"], r["phone"] or "", r["job"] or "", fmt_money(r["salary"], self._cur()),
                     r["hire_date"] or "", "نشط" if r["active"] else "موقوف"]
             for j, v in enumerate(vals):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (3,))
         fit_table(self.table, 0)
-        self.total_label.setText(f"إجمالي رواتب النشطين: {fmt_money(total)}")
+        self.total_label.setText(f"إجمالي رواتب النشطين: {fmt_money(total, self._cur())}")
 
     def _selected_id(self):
         row = self.table.currentRow()

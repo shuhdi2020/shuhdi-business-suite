@@ -7,15 +7,16 @@ print_html تستخدم QPrinter و QPrintPreviewDialog للمعاينة قبل 
 import html as _html
 
 try:
-    from ..config import COLORS, BASE_CURRENCY
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals
     from ..database import get_setting
 except ImportError:  # استيراد مباشر أثناء الاختبار
-    from app.config import COLORS, BASE_CURRENCY
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals
     from app.database import get_setting
 
 def _fmt(value, currency=BASE_CURRENCY):
     try:
-        return f"{float(value or 0):,.3f} {currency}"
+        dec = currency_decimals(currency)
+        return f"{float(value or 0):,.{dec}f} {currency}"
     except (TypeError, ValueError):
         return f"{value} {currency}"
 

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """النافذة الرئيسية — على نمط نظام دلفي للتجارة (حسب مواصفة الفيديو):
 - شريط قوائم علوي: حركة الفواتير | عملاء | المصروفات | الأصول | الموظفين |
-  المعاملات المالية | التقارير | القوائم | الصلاحيات | الحاسبة | بنود العمل |
-  حول | خدمات الصيانة | خروج
-- شريط أدوات بأيقونات كبيرة مع مفاتيح اختصار (F1…F12).
-- بلا شريط جانبي (الفيديو بلا شريط جانبي): نوافذ بعرض كامل + شريط عنوان كحلي
-  باسم النافذة الحالية + صفحات مكدسة يُنتقل بينها من القوائم والأيقونات.
+  التقارير | الصلاحيات | الحاسبة | حول | خدمات الصيانة | خروج
+  (بلا قوائم مكررة وبلا قائمة «بنود العمل» الميتة).
+- شريط أدوات بزر واحد لكل صفحة (بلا أزرار مكررة لنفس الصفحة).
+- بلا شريط جانبي: نوافذ بعرض كامل + شريط عنوان كحلي
+  باسم النافذة الحالية + صفحات مكدسة يُنتقل بينها من القوائم والأيقونات
+  عبر فهرس الصفحة (لا QListWidget مخفية).
 
 قاعدة صارمة (درس خطأ v1.0.0 في الإصدار السابق): كل وحدات الصفحات مستوردة هنا
 استيراداً ثابتاً بأسمائها، وتُبنى الصفحات مباشرة من أصنافها — لا يوجد
@@ -15,13 +16,13 @@ importlib ولا تحميل ديناميكي بأسماء نصية ولا صفح
 """
 import traceback
 from pathlib import Path
-from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
-                               QListWidgetItem, QStackedWidget, QStatusBar, QMenuBar, QToolBar,
+from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
+                               QStackedWidget, QStatusBar, QMenuBar, QToolBar,
                                QDialog, QLabel, QPushButton, QMessageBox, QFrame,
                                QLineEdit, QGridLayout)
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QAction
-from ..config import COLORS, data_dir, VERSION
+from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label
 from ..database import get_setting
 from .theme import has_perm, load_permissions, toolbar_icon
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
@@ -102,15 +103,17 @@ class CalculatorDialog(QDialog):
 class AboutDialog(QDialog):
     """نافذة «حول» — بدون اسم تجاري وبدون شعار إلى حين الاتفاق عليهما."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, con=None):
         super().__init__(parent)
+        self.con = con
         self.setWindowTitle("حول")
         self.setLayoutDirection(Qt.RightToLeft)
         self.setFixedSize(420, 220)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("نظام تجارة ومحاسبة — يعمل دون إنترنت."))
         lay.addWidget(QLabel(f"الإصدار: {VERSION}"))
-        lay.addWidget(QLabel("العملة الأساسية: الدينار الليبي (LYD) — 3 خانات عشرية."))
+        _cur = get_setting(con, "base_currency", BASE_CURRENCY) if con is not None else BASE_CURRENCY
+        lay.addWidget(QLabel(f"العملة الأساسية: {currency_label(_cur)}."))
         lay.addWidget(QLabel("الاسم التجاري والشعار: لم يُتفق عليهما بعد — يُركَّبان لاحقاً."))
         btn = QPushButton("إغلاق")
         btn.clicked.connect(self.accept)
@@ -152,23 +155,17 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         # شريط عنوان كحلي باسم النافذة الحالية (كما في نوافذ الفيديو) — بلا شريط جانبي
-        self.title_bar = QLabel(self._order[0] if hasattr(self, "_order") else "")
+        self.title_bar = QLabel("")
         self.title_bar.setStyleSheet(
             f"background: {COLORS['navy']}; color: white; font-size: 16px; "
             "font-weight: bold; padding: 6px 12px;")
         outer.addWidget(self.title_bar)
 
-        # القائمة الجانبية القديمة أُزيلت من العرض (الفيديو بلا شريط جانبي)؛
-        # تبقى QListWidget مخفية لتوافق التنقل والاختبارات (setCurrentRow ما زال يعمل).
-        self.nav = QListWidget(self)
-        self.nav.setFixedWidth(200)
-        self.nav.currentRowChanged.connect(self._switch)
-        self.nav.hide()
-
         self.stack = QStackedWidget()
         outer.addWidget(self.stack, 1)
 
         # بناء كل الصفحات مباشرة من أصنافها المستوردة ثابتاً — لا تحميل ديناميكي
+        # التنقل بفهرس الصفحة في _order (لا QListWidget مخفية).
         self.pages = {}  # title -> widget
         self._order = []
         for title, perm, cls in PAGES:
@@ -178,14 +175,13 @@ class MainWindow(QMainWindow):
             self.pages[title] = page
             self._order.append(title)
             self.stack.addWidget(page)
-            self.nav.addItem(QListWidgetItem(title))
-        if self.nav.count():
-            self.nav.setCurrentRow(0)
+        if self._order:
+            self._show_index(0)
 
         status = QStatusBar()
         status.showMessage(
             f"المستخدم: {user.get('full_name') or user.get('username')} — الدور: {user.get('role')} — "
-            f"العملة: {get_setting(con, 'base_currency', 'LYD')}")
+            f"العملة: {get_setting(con, 'base_currency', BASE_CURRENCY)}")
         self.setStatusBar(status)
 
     def _build_page(self, title, cls):
@@ -234,17 +230,8 @@ class MainWindow(QMainWindow):
         m = bar.addMenu("الموظفين")
         nav_action(m, "بطاقة موظف", "الموظفون")
 
-        m = bar.addMenu("المعاملات المالية")
-        nav_action(m, "الصندوق والمصروفات", "الصندوق والمصروفات")
-        nav_action(m, "المشتريات (معاملات الاستيراد)", "المشتريات")
-
         m = bar.addMenu("التقارير")
         nav_action(m, "التقرير العام", "التقارير")
-        nav_action(m, "الشاشة الرئيسية", "الشاشة الرئيسية")
-
-        m = bar.addMenu("القوائم")
-        for title in [t for t, _p, _c in PAGES]:
-            nav_action(m, title, title)
 
         m = bar.addMenu("الصلاحيات")
         nav_action(m, "المستخدمون والصلاحيات", "المستخدمون والصلاحيات")
@@ -254,14 +241,9 @@ class MainWindow(QMainWindow):
         act.triggered.connect(lambda: CalculatorDialog(self).exec())
         m.addAction(act)
 
-        m = bar.addMenu("بنود العمل")
-        act = QAction("بنود العمل", self)
-        act.triggered.connect(self._work_items_note)
-        m.addAction(act)
-
         m = bar.addMenu("حول")
         act = QAction("حول النظام", self)
-        act.triggered.connect(lambda: AboutDialog(self).exec())
+        act.triggered.connect(lambda: AboutDialog(self, con=self.con).exec())
         m.addAction(act)
 
         m = bar.addMenu("خدمات الصيانة")
@@ -276,12 +258,6 @@ class MainWindow(QMainWindow):
         act = QAction("إغلاق النظام", self)
         act.triggered.connect(self.close)
         m.addAction(act)
-
-    def _work_items_note(self):
-        QMessageBox.information(
-            self, "بنود العمل",
-            "لم يظهر محتوى «بنود العمل» في فيديو دلفي (ظهر الاسم فقط في شريط القوائم)، "
-            "لذلك لم يُبنَ له محتوى مخترع. أخبرني بما يجب أن يحتويه وسأضيفه.")
 
     def _backup_now(self):
         try:
@@ -312,22 +288,21 @@ class MainWindow(QMainWindow):
         tb.setIconSize(QSize(36, 36))
         tb.setMovable(False)
         self.addToolBar(tb)
+        # زر واحد لكل صفحة — بلا تكرار (مبيعات/نقطة بيع، المصروفات/المصاريف،
+        # الاستيراد/المشتريات كانت تفتح الصفحة نفسها).
         items = [
+            ("الرئيسية", "الشاشة الرئيسية", "chart"),
             ("بطاقة صنف", "بطاقة صنف", "cube"),
             ("مشتريات  F1", "المشتريات", "cart"),
-            ("مبيعات  F2", "نقطة بيع", "receipt"),
-            ("نقطة بيع  F3", "نقطة بيع", "register"),
-            ("الاستيراد", "المشتريات", "import"),
+            ("نقطة بيع", "نقطة بيع", "receipt"),
             ("بطاقة عميل", "بطاقة عميل", "person"),
-            ("المصروفات", "الصندوق والمصروفات", "banknote"),
+            ("الصندوق والمصروفات", "الصندوق والمصروفات", "banknote"),
             ("الأصول", "الأصول", "building"),
             ("بطاقة موظف", "الموظفون", "employee"),
-            ("المصاريف", "الصندوق والمصروفات", "coins"),
-            ("التقرير", "الشاشة الرئيسية", "chart"),
-            ("كشوفات", "التقارير", "document"),
+            ("التقارير", "التقارير", "document"),
         ]
         for i, (label, title, kind) in enumerate(items):
-            if i in (4, 8):
+            if i in (1, 5):
                 tb.addSeparator()
             act = QAction(toolbar_icon(kind, size=40), label, self)
             act.triggered.connect(lambda _c, t=title: self.show_page(t))
@@ -337,9 +312,9 @@ class MainWindow(QMainWindow):
     def show_page(self, title):
         if title not in self.pages:
             return
-        self.nav.setCurrentRow(self._order.index(title))
+        self._show_index(self._order.index(title))
 
-    def _switch(self, row):
+    def _show_index(self, row):
         if row < 0 or row >= len(self._order):
             return
         self.stack.setCurrentIndex(row)

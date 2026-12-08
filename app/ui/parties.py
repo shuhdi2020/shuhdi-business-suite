@@ -27,20 +27,20 @@ try:
     from PySide6.QtWidgets import QPrintPreviewDialog
 except ImportError:  # noqa: BLE001
     from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
+from ..config import BASE_CURRENCY, currency_decimals
 from ..services import collect_payment, customer_balance, supplier_balance, debt_statement
 from ..database import get_setting
-from .theme import fmt_money, section_label, align_numbers, tidy_page, page_icon_button, fit_table
+from .theme import fmt_money, fmt_amount, section_label, align_numbers, tidy_page, page_icon_button, fit_table
 from .printing import table_html, print_html
 
 SALE_TYPES = ["قطاعي", "جملة 1", "جملة 2", "تكلفة"]
 
 
-def _strip_zero(phone):
-    """هاتف دلفي: بدون صفر في البداية."""
-    p = (phone or "").strip()
-    while p.startswith("0"):
-        p = p[1:]
-    return p
+def _clean_phone(phone):
+    """تنظيف الهاتف: إزالة المسافات فقط — يُحفظ الصفر الأول كما هو
+    (أرقام سودانية مثل 091... تبقى 091...؛ إزالة الصفر كانت عادة ليبية
+    تُفسد الأرقام)."""
+    return (phone or "").strip()
 
 
 class ReportDialog(QDialog):
@@ -103,6 +103,13 @@ class ReportDialog(QDialog):
 
 class _CustomerCard(QWidget):
     """بطاقة عميل دلفي الكاملة."""
+
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
 
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
@@ -178,10 +185,10 @@ class _CustomerCard(QWidget):
 
         self.f_id = QLineEdit(); self.f_id.setReadOnly(True)
         self.f_name = QLineEdit()
-        self.f_opening = QDoubleSpinBox(); self.f_opening.setRange(-10**12, 10**12); self.f_opening.setDecimals(3)
+        self.f_opening = QDoubleSpinBox(); self.f_opening.setRange(-10**12, 10**12); self.f_opening.setDecimals(currency_decimals(self._cur()))
         self.f_current = QLineEdit(); self.f_current.setReadOnly(True)
         self.f_current.setStyleSheet("font-size: 18px; font-weight: bold;")
-        self.f_credit_limit = QDoubleSpinBox(); self.f_credit_limit.setRange(0, 10**12); self.f_credit_limit.setDecimals(3)
+        self.f_credit_limit = QDoubleSpinBox(); self.f_credit_limit.setRange(0, 10**12); self.f_credit_limit.setDecimals(currency_decimals(self._cur()))
         self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("بدون صفر في البداية")
         self.f_landline = QLineEdit()
         self.f_region = QComboBox(); self.f_region.setEditable(True)
@@ -374,7 +381,7 @@ class _CustomerCard(QWidget):
                 "SELECT MAX(d) FROM (SELECT date d FROM sales_invoices WHERE customer_id=? "
                 "UNION ALL SELECT date FROM payments WHERE party_type='customer' AND party_id=?)",
                 (r["id"], r["id"])).fetchone()[0]
-            vals = [str(r["id"]), r["name"], r["phone"] or "", f"{bal:,.3f}",
+            vals = [str(r["id"]), r["name"], r["phone"] or "", fmt_amount(bal, self._cur()),
                     last or "", r["region"] or "", r["sales_rep"] or ""]
             for j, v in enumerate(vals):
                 item = QTableWidgetItem(v)
@@ -414,7 +421,7 @@ class _CustomerCard(QWidget):
         self.f_name.setText(row["name"])
         self.f_opening.setValue(row["opening_balance"] or 0)
         bal = customer_balance(self.con, pid)
-        self.f_current.setText(f"{bal:,.3f}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
+        self.f_current.setText(f"{fmt_money(bal, self._cur())}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
         self.f_current.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #C0392B; background: #FDECEA;" if bal < 0 else
             "font-size: 18px; font-weight: bold; color: #1E8E5A; background: #E6F4EA;" if bal > 0 else
@@ -474,8 +481,8 @@ class _CustomerCard(QWidget):
         if not name:
             QMessageBox.warning(self, "خطأ", "أدخل اسم العميل.")
             return
-        phone = _strip_zero(self.f_phone.text())
-        landline = _strip_zero(self.f_landline.text())
+        phone = _clean_phone(self.f_phone.text())
+        landline = _clean_phone(self.f_landline.text())
         cust_type = "خاص" if self.r_special.isChecked() else "عام"
         sale_type = next((k for k, rb in self.sale_radios.items() if rb.isChecked()), "قطاعي")
         vals = (name, phone, self.f_region.currentText().strip(), self.f_rep.currentText().strip(),
@@ -566,7 +573,7 @@ class _CustomerCard(QWidget):
         dlg.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(dlg)
         form = QFormLayout()
-        amt = QDoubleSpinBox(); amt.setRange(0.001, 10**12); amt.setDecimals(3)
+        amt = QDoubleSpinBox(); amt.setRange(0.001, 10**12); amt.setDecimals(currency_decimals(self._cur()))
         method = QComboBox(); method.addItems(["نقدي", "تحويل بنكي", "بطاقة"])
         note = QLineEdit()
         form.addRow("المبلغ:", amt); form.addRow("طريقة الدفع:", method); form.addRow("ملاحظة:", note)
@@ -618,11 +625,11 @@ class _CustomerCard(QWidget):
         rows = self._statement_rows(self.current_id)
         self.stmt.setRowCount(len(rows))
         for i, (d, desc, dr, cr) in enumerate(rows):
-            for j, v in enumerate([d, desc, fmt_money(dr), fmt_money(cr)]):
+            for j, v in enumerate([d, desc, fmt_money(dr, self._cur()), fmt_money(cr, self._cur())]):
                 self.stmt.setItem(i, j, QTableWidgetItem(str(v)))
         bal = customer_balance(self.con, self.current_id)
         self.balance_label.setText(
-            f"الرصيد الحالي: {bal:,.3f}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
+            f"الرصيد الحالي: {fmt_money(bal, self._cur())}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
         self.balance_label.setStyleSheet("color: #C0392B;" if bal < 0 else
                                          "color: #1E8E5A;" if bal > 0 else "")
         align_numbers(self.stmt, (2, 3))
@@ -638,18 +645,18 @@ class _CustomerCard(QWidget):
         bal = customer_balance(self.con, self.current_id)
         self._show_report(f"تفاصيل عميل — {name}",
                           ["التاريخ", "البيان", "مدين", "دائن"],
-                          [[d, desc, fmt_money(dr), fmt_money(cr)] for d, desc, dr, cr in rows],
-                          {"الرصيد الحالي": fmt_money(bal)})
+                          [[d, desc, fmt_money(dr, self._cur()), fmt_money(cr, self._cur())] for d, desc, dr, cr in rows],
+                          {"الرصيد الحالي": fmt_money(bal, self._cur())})
 
     def _statement_html(self, pid):
         name = self.con.execute("SELECT name FROM customers WHERE id=?", (pid,)).fetchone()["name"]
         rows = self._statement_rows(pid)
         bal = customer_balance(self.con, pid)
-        body = "".join(f"<tr><td>{d}</td><td>{desc}</td><td>{fmt_money(dr)}</td><td>{fmt_money(cr)}</td></tr>"
+        body = "".join(f"<tr><td>{d}</td><td>{desc}</td><td>{fmt_money(dr, self._cur())}</td><td>{fmt_money(cr, self._cur())}</td></tr>"
                        for d, desc, dr, cr in rows)
         return (f"<html dir='rtl'><body><h2>كشف حساب — {name}</h2>"
                 f"<table border='1' width='100%'><tr><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th></tr>{body}</table>"
-                f"<h3>الرصيد الحالي: {fmt_money(bal)}</h3></body></html>")
+                f"<h3>الرصيد الحالي: {fmt_money(bal, self._cur())}</h3></body></html>")
 
     def _share_statement(self):
         """كشف حساب SMS / WhatsApp: يُصدَّر الكشف كملف HTML ليُشارَك عبر واتساب من الهاتف
@@ -701,13 +708,13 @@ class _CustomerCard(QWidget):
         st_label = sale_type or "الكل"
         self._show_report(f"كشف الديون — {basis_label} — {kind_label} — {st_label}",
                           ["رقم العميل", "اسم العميل", "الرصيد", "المنطقة", "المندوب"],
-                          [[r[0], r[1], fmt_money(r[2]), r[3], r[4]] for r in rows],
-                          {"عدد العملاء": len(rows), "الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], fmt_money(r[2], self._cur()), r[3], r[4]] for r in rows],
+                          {"عدد العملاء": len(rows), "الإجمالي": fmt_money(total, self._cur())})
 
     # ---------- الكشوفات الجانبية ----------
     def _print_all_customers(self):
         rows = self.con.execute("SELECT * FROM customers ORDER BY name").fetchall()
-        data = [[r["id"], r["name"], r["phone"] or "", fmt_money(customer_balance(self.con, r["id"])),
+        data = [[r["id"], r["name"], r["phone"] or "", fmt_money(customer_balance(self.con, r["id"]), self._cur()),
                  r["region"] or "", r["sales_rep"] or ""] for r in rows]
         html_doc = table_html("قائمة كل العملاء",
                               ["رقم العميل", "اسم العميل", "المحمول", "الرصيد الحالي", "المنطقة", "المندوب"],
@@ -726,8 +733,8 @@ class _CustomerCard(QWidget):
                ORDER BY p.date""", (start, end)).fetchall()
         total = sum(r["amount"] for r in rows)
         self._show_report("كشف بالاستلامات", ["التاريخ", "العميل", "المبلغ", "ملاحظة"],
-                          [[r[0], r[1], fmt_money(r[2]), r[3] or ""] for r in rows],
-                          {"الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
+                          {"الإجمالي": fmt_money(total, self._cur())})
 
     def _payments_statement(self):
         start, end = self._period()
@@ -738,8 +745,8 @@ class _CustomerCard(QWidget):
                ORDER BY p.date""", (start, end)).fetchall()
         total = sum(r["amount"] for r in rows)
         self._show_report("كشف بالمدفوعات", ["التاريخ", "العميل", "المبلغ", "ملاحظة"],
-                          [[r[0], r[1], fmt_money(r[2]), r[3] or ""] for r in rows],
-                          {"الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
+                          {"الإجمالي": fmt_money(total, self._cur())})
 
     def _by_group(self, kind, group):
         col = "region" if group == "region" else "sales_rep"
@@ -755,9 +762,9 @@ class _CustomerCard(QWidget):
             key = r[col] or "—"
             cnt, tot = agg.get(key, (0, 0.0))
             agg[key] = (cnt + 1, tot + abs(bal))
-        rows = [[k, v[0], fmt_money(v[1])] for k, v in sorted(agg.items(), key=lambda kv: -kv[1][1])]
+        rows = [[k, v[0], fmt_money(v[1], self._cur())] for k, v in sorted(agg.items(), key=lambda kv: -kv[1][1])]
         self._show_report(f"{kind_label} حسب {label}", [label, "عدد العملاء", "إجمالي الرصيد"], rows,
-                          {"الإجمالي": fmt_money(sum(v[1] for v in agg.values()))})
+                          {"الإجمالي": fmt_money(sum(v[1] for v in agg.values()), self._cur())})
 
     def _latest_receipts(self):
         rows = self.con.execute(
@@ -767,8 +774,8 @@ class _CustomerCard(QWidget):
                ORDER BY p.date DESC, p.id DESC LIMIT 50""").fetchall()
         total = sum(r["amount"] for r in rows)
         self._show_report("آخر استلامات نقدية", ["التاريخ", "العميل", "المبلغ", "الطريقة"],
-                          [[r[0], r[1], fmt_money(r[2]), r[3] or ""] for r in rows],
-                          {"الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
+                          {"الإجمالي": fmt_money(total, self._cur())})
 
     def _profits_by_customer(self):
         start, end = self._period()
@@ -779,10 +786,10 @@ class _CustomerCard(QWidget):
                LEFT JOIN customers c ON c.id=i.customer_id
                WHERE i.date BETWEEN ? AND ? AND i.status='posted'
                GROUP BY i.customer_id ORDER BY 1""", (start, end)).fetchall()
-        data = [[r[0], fmt_money(r[1]), fmt_money(r[2]), fmt_money(r[1] - r[2])] for r in rows]
+        data = [[r[0], fmt_money(r[1], self._cur()), fmt_money(r[2], self._cur()), fmt_money(r[1] - r[2], self._cur())] for r in rows]
         total = sum(r[1] - r[2] for r in rows)
         self._show_report("الأرباح من العملاء", ["العميل", "المبيعات", "التكلفة", "الربح"], data,
-                          {"إجمالي الربح": fmt_money(total)})
+                          {"إجمالي الربح": fmt_money(total, self._cur())})
 
     def _returns_statement(self):
         start, end = self._period()
@@ -793,8 +800,8 @@ class _CustomerCard(QWidget):
                WHERE r.kind='sale' AND r.date BETWEEN ? AND ? ORDER BY r.date""", (start, end)).fetchall()
         total = sum(r["amount"] for r in rows)
         self._show_report("كشف بالعائد (مرتجعات البيع)", ["التاريخ", "رقم المرتجع", "العميل", "المبلغ", "السبب"],
-                          [[r[0], r[1], r[2], fmt_money(r[3]), r[4] or ""] for r in rows],
-                          {"الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), r[4] or ""] for r in rows],
+                          {"الإجمالي": fmt_money(total, self._cur())})
 
     def _customer_purchases(self):
         start, end = self._period()
@@ -807,8 +814,8 @@ class _CustomerCard(QWidget):
         total = sum(r["total"] for r in rows)
         self._show_report("كشف مشتريات العملاء (عملاء هم أيضاً موردون)",
                           ["التاريخ", "رقم الفاتورة", "العميل/المورد", "الإجمالي", "المتبقي"],
-                          [[r[0], r[1], r[2], fmt_money(r[3]), fmt_money(r[4])] for r in rows],
-                          {"الإجمالي": fmt_money(total)})
+                          [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), fmt_money(r[4], self._cur())] for r in rows],
+                          {"الإجمالي": fmt_money(total, self._cur())})
 
     def _all_moves(self):
         start, end = self._period()
@@ -822,7 +829,7 @@ class _CustomerCard(QWidget):
                WHERE p.party_type='customer' AND p.direction='in' AND p.date BETWEEN ? AND ?
                ORDER BY 1""", (start, end, start, end)).fetchall()
         self._show_report("حركات كل العملاء", ["التاريخ", "العميل", "البيان", "مدين", "دائن"],
-                          [[r[0], r[1], r[2], fmt_money(r[3]), fmt_money(r[4])] for r in rows])
+                          [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), fmt_money(r[4], self._cur())] for r in rows])
 
     def _export_excel(self):
         rows = self.con.execute("SELECT * FROM customers ORDER BY name").fetchall()
@@ -835,9 +842,9 @@ class _CustomerCard(QWidget):
                 w.writerow(["رقم العميل", "اسم العميل", "المحمول", "الرصيد الحالي", "المنطقة", "المندوب",
                             "نوع الزبون", "نوع البيع", "رصيد أول المدة", "سقف الدين"])
                 for r in rows:
-                    w.writerow([r["id"], r["name"], r["phone"] or "", f"{customer_balance(self.con, r['id']):.3f}",
+                    w.writerow([r["id"], r["name"], r["phone"] or "", fmt_amount(customer_balance(self.con, r['id']), self._cur()),
                                 r["region"] or "", r["sales_rep"] or "", r["customer_type"], r["sale_type"],
-                                f"{r['opening_balance'] or 0:.3f}", f"{r['credit_limit'] or 0:.3f}"])
+                                fmt_amount(r['opening_balance'] or 0, self._cur()), fmt_amount(r['credit_limit'] or 0, self._cur())])
             QMessageBox.information(self, "تصدير", f"تم حفظ ملف العملاء في:\n{path}")
         except OSError as exc:
             QMessageBox.critical(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
@@ -845,6 +852,13 @@ class _CustomerCard(QWidget):
 
 class _SupplierTab(QWidget):
     """تبويب الموردين — بطاقة مورد مبسطة بنفس حقول الطرف."""
+
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
 
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
@@ -886,7 +900,7 @@ class _SupplierTab(QWidget):
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             bal = supplier_balance(self.con, r["id"])
-            for j, v in enumerate([r["name"], r["phone"] or "", r["address"] or "", fmt_money(bal)]):
+            for j, v in enumerate([r["name"], r["phone"] or "", r["address"] or "", fmt_money(bal, self._cur())]):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
         align_numbers(self.table, (3,))
@@ -907,7 +921,7 @@ class _SupplierTab(QWidget):
         name = QLineEdit(party["name"] if party else "")
         phone = QLineEdit(party["phone"] or "" if party else "")
         address = QLineEdit(party["address"] or "" if party else "")
-        opening = QDoubleSpinBox(); opening.setRange(-10**12, 10**12); opening.setDecimals(3)
+        opening = QDoubleSpinBox(); opening.setRange(-10**12, 10**12); opening.setDecimals(currency_decimals(self._cur()))
         opening.setValue(party["opening_balance"] if party else 0)
         form.addRow("الاسم:", name); form.addRow("الهاتف:", phone); form.addRow("العنوان:", address)
         form.addRow("رصيد أول المدة:", opening)
@@ -920,11 +934,11 @@ class _SupplierTab(QWidget):
             try:
                 if party:
                     self.con.execute("UPDATE suppliers SET name=?, phone=?, address=?, opening_balance=? WHERE id=?",
-                                     (name.text().strip(), _strip_zero(phone.text()), address.text().strip(),
+                                     (name.text().strip(), _clean_phone(phone.text()), address.text().strip(),
                                       opening.value(), party["id"]))
                 else:
                     self.con.execute("INSERT INTO suppliers(name,phone,address,opening_balance) VALUES(?,?,?,?)",
-                                     (name.text().strip(), _strip_zero(phone.text()), address.text().strip(), opening.value()))
+                                     (name.text().strip(), _clean_phone(phone.text()), address.text().strip(), opening.value()))
                 self.con.commit()
             except Exception as e:
                 QMessageBox.critical(dlg, "تعذّر الحفظ", str(e)); return
@@ -954,7 +968,7 @@ class _SupplierTab(QWidget):
         dlg = QDialog(self); dlg.setWindowTitle("دفع لمورد")
         dlg.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(dlg); form = QFormLayout()
-        amt = QDoubleSpinBox(); amt.setRange(0.001, 10**12); amt.setDecimals(3)
+        amt = QDoubleSpinBox(); amt.setRange(0.001, 10**12); amt.setDecimals(currency_decimals(self._cur()))
         note = QLineEdit()
         form.addRow("المبلغ:", amt); form.addRow("ملاحظة:", note)
         lay.addLayout(form)
@@ -987,9 +1001,9 @@ class _SupplierTab(QWidget):
         rows = self._statement_rows(pid)
         self.stmt.setRowCount(len(rows))
         for i, (d, desc, dr, cr) in enumerate(rows):
-            for j, v in enumerate([d, desc, fmt_money(dr), fmt_money(cr)]):
+            for j, v in enumerate([d, desc, fmt_money(dr, self._cur()), fmt_money(cr, self._cur())]):
                 self.stmt.setItem(i, j, QTableWidgetItem(str(v)))
-        self.balance_label.setText(f"الرصيد: {fmt_money(supplier_balance(self.con, pid))}")
+        self.balance_label.setText(f"الرصيد: {fmt_money(supplier_balance(self.con, pid), self._cur())}")
 
     def _print_statement(self):
         pid, name = self._selected()
@@ -997,11 +1011,11 @@ class _SupplierTab(QWidget):
             QMessageBox.warning(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
             return
         rows = self._statement_rows(pid)
-        body = "".join(f"<tr><td>{d}</td><td>{desc}</td><td>{fmt_money(dr)}</td><td>{fmt_money(cr)}</td></tr>"
+        body = "".join(f"<tr><td>{d}</td><td>{desc}</td><td>{fmt_money(dr, self._cur())}</td><td>{fmt_money(cr, self._cur())}</td></tr>"
                        for d, desc, dr, cr in rows)
         html_doc = (f"<html dir='rtl'><body><h2>كشف حساب — {name}</h2>"
                     f"<table border='1' width='100%'><tr><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th></tr>{body}</table>"
-                    f"<h3>الرصيد المستحق: {fmt_money(supplier_balance(self.con, pid))}</h3></body></html>")
+                    f"<h3>الرصيد المستحق: {fmt_money(supplier_balance(self.con, pid), self._cur())}</h3></body></html>")
         printer = QPrinter(QPrinter.HighResolution)
         dlg = QPrintPreviewDialog(printer, self)
         doc = QTextDocument(); doc.setHtml(html_doc)

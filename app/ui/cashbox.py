@@ -41,20 +41,28 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY
-    from ..database import init_db
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals
+    from ..database import init_db, get_setting
     from ..services import (create_voucher, add_expense, add_revenue,
                             transfer_cashbox, open_shift, close_shift)
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY
-    from app.database import init_db
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals
+    from app.database import init_db, get_setting
     from app.services import (create_voucher, add_expense, add_revenue,
                               transfer_cashbox, open_shift, close_shift)
 
 
-def _fmt(value):
+def _cur(con):
+    """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
     try:
-        return f"{float(value or 0):,.3f}"
+        return get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+    except Exception:
+        return BASE_CURRENCY
+
+
+def _fmt(value, currency=BASE_CURRENCY):
+    try:
+        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -69,8 +77,8 @@ class _MoneyDialog(QDialog):
         form = QFormLayout(self)
         self.amount = QDoubleSpinBox()
         self.amount.setRange(0.01, 10_000_000_000)
-        self.amount.setDecimals(2)
-        form.addRow(amount_label + f" ({BASE_CURRENCY}):", self.amount)
+        self.amount.setDecimals(currency_decimals(_cur(con)))
+        form.addRow(amount_label + f" ({_cur(con)}):", self.amount)
         self.cashbox = QComboBox()
         for row in con.execute("SELECT id, name FROM cashboxes ORDER BY id"):
             self.cashbox.addItem(row["name"], row["id"])
@@ -197,10 +205,12 @@ class CashboxWidget(QWidget):
         return True
 
     def refresh(self):
+        cur = _cur(self.con)
         boxes = self.con.execute("SELECT * FROM cashboxes ORDER BY id").fetchall()
         self.boxes_table.setRowCount(len(boxes))
         for i, b in enumerate(boxes):
-            for j, v in enumerate([b["name"], b["currency"], _fmt(b["opening_balance"]), _fmt(b["balance"])]):
+            for j, v in enumerate([b["name"], b["currency"], _fmt(b["opening_balance"], b["currency"]),
+                                  _fmt(b["balance"], b["currency"])]):
                 self.boxes_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.boxes_table, 0)
         align_numbers(self.boxes_table, (2, 3))
@@ -208,7 +218,7 @@ class CashboxWidget(QWidget):
         self.vouchers_table.setRowCount(len(vouchers))
         for i, v in enumerate(vouchers):
             kind = "قبض" if v["kind"] == "receipt" else "صرف"
-            for j, val in enumerate([v["number"], kind, _fmt(v["amount"]), v["party"] or "",
+            for j, val in enumerate([v["number"], kind, _fmt(v["amount"], cur), v["party"] or "",
                                      v["date"], v["note"] or ""]):
                 self.vouchers_table.setItem(i, j, QTableWidgetItem(str(val)))
         fit_table(self.vouchers_table, 5)
@@ -219,9 +229,9 @@ class CashboxWidget(QWidget):
         self.shifts_table.setRowCount(len(shifts))
         for i, s in enumerate(shifts):
             for j, val in enumerate([s["id"], s["box_name"] or "", s["opened_at"] or "",
-                                     s["closed_at"] or "", _fmt(s["expected_cash"]),
-                                     _fmt(s["actual_cash"]) if s["actual_cash"] is not None else "—",
-                                     _fmt(s["diff"]) if s["diff"] is not None else "—"]):
+                                     s["closed_at"] or "", _fmt(s["expected_cash"], cur),
+                                     _fmt(s["actual_cash"], cur) if s["actual_cash"] is not None else "—",
+                                     _fmt(s["diff"], cur) if s["diff"] is not None else "—"]):
                 self.shifts_table.setItem(i, j, QTableWidgetItem(str(val)))
         fit_table(self.shifts_table, 1)
         align_numbers(self.shifts_table, (4, 5, 6))
@@ -243,7 +253,7 @@ class CashboxWidget(QWidget):
         self.moves_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, val in enumerate([r[0], "وارد" if r[1] == "in" else "صادر", r[2],
-                                     _fmt(r[3]), r[4] or "", r[5]]):
+                                     _fmt(r[3], _cur(self.con)), r[4] or "", r[5]]):
                 self.moves_table.setItem(i, j, QTableWidgetItem(str(val)))
         fit_table(self.moves_table, 4)
         align_numbers(self.moves_table, (3,))
@@ -327,11 +337,11 @@ class CashboxWidget(QWidget):
             to_box.setCurrentIndex(1)
         amount = QDoubleSpinBox()
         amount.setRange(0.01, 10_000_000_000)
-        amount.setDecimals(2)
+        amount.setDecimals(currency_decimals(_cur(self.con)))
         note = QLineEdit()
         form.addRow("من صندوق:", from_box)
         form.addRow("إلى صندوق:", to_box)
-        form.addRow(f"المبلغ ({BASE_CURRENCY}):", amount)
+        form.addRow(f"المبلغ ({_cur(self.con)}):", amount)
         form.addRow("ملاحظة:", note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dlg.accept)
@@ -376,8 +386,8 @@ class CashboxWidget(QWidget):
                                     (open_row["cashbox_id"],)).fetchone()["balance"]
         actual, ok = QInputDialog.getDouble(
             self, "إغلاق وردية",
-            f"النقد المتوقع في الصندوق: {_fmt(expected)} {BASE_CURRENCY}\nأدخل النقد الفعلي الذي تم عدّه:",
-            float(expected), 0, 1e12, 2)
+            f"النقد المتوقع في الصندوق: {_fmt(expected, _cur(self.con))} {_cur(self.con)}\nأدخل النقد الفعلي الذي تم عدّه:",
+            float(expected), 0, 1e12, currency_decimals(_cur(self.con)))
         if not ok:
             return
         try:
@@ -388,7 +398,7 @@ class CashboxWidget(QWidget):
         if diff == 0:
             QMessageBox.information(self, "مطابقة", "الوردية مطابقة تماماً — لا يوجد فرق.")
         elif diff > 0:
-            QMessageBox.warning(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff)} {BASE_CURRENCY}.")
+            QMessageBox.warning(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff, _cur(self.con))} {_cur(self.con)}.")
         else:
-            QMessageBox.warning(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff))} {BASE_CURRENCY}.")
+            QMessageBox.warning(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff), _cur(self.con))} {_cur(self.con)}.")
         self.refresh()
