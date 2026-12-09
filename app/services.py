@@ -70,12 +70,12 @@ def delete_flavor(con, flavor_id):
 def find_product_by_barcode(con, code):
     """إيجاد الصنف بباركوده أو بباركود إحدى نكهاته (لمسح الباركود في نقطة البيع)."""
     row = con.execute(
-        "SELECT id, name, barcode, sale_price, qty, avg_cost, unit FROM products WHERE active=1 AND barcode=?",
+        "SELECT id, name, barcode, sale_price, qty, avg_cost, unit, pack_qty, pack_price FROM products WHERE active=1 AND barcode=?",
         (code,)).fetchone()
     if row:
         return dict(row)
     row = con.execute(
-        """SELECT p.id, p.name, p.barcode, p.sale_price, p.qty, p.avg_cost, p.unit
+        """SELECT p.id, p.name, p.barcode, p.sale_price, p.qty, p.avg_cost, p.unit, p.pack_qty, p.pack_price
            FROM product_flavors f JOIN products p ON p.id=f.product_id
            WHERE p.active=1 AND f.barcode=?""", (code,)).fetchone()
     return dict(row) if row else None

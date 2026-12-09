@@ -4,7 +4,8 @@
   الكمية F3 | حذف F12 | تحديث Ctrl+R | البطاقة F10 | ترحيل F5 | طباعة F1
   (اختصارا F6 لتعديل الكمية وF11 للطباعة يعملان من لوحة المفاتيح بلا زر ظاهر)
 - رأس الفاتورة: رقم فاتورة (ترقيم 97000001…)، العميل بإكمال تلقائي، ملاحظات.
-- جدول أصناف الفاتورة بتسعة أعمدة بعربي واضح.
+- جدول أصناف الفاتورة بتسعة أعمدة بعربي واضح — وعمودا العبوة
+  (الكمية بالصندوق/سعر الصندوق) من حجم العبوة وسعرها في بطاقة الصنف.
 - شبكة أصناف سريعة مرقمة 00–31، ولوحة إجماليات (خصم/إجمالي/مدفوع/متبقي).
 - عند الترحيل والمدفوع ≠ الإجمالي: رسالة دلفي حرفياً قبل تسجيل الفرق ديناً على العميل.
 الاعتماد عبر services.create_sale (قيد مزدوج + مخزون + صندوق)، والطباعة عبر printing.py.
@@ -207,9 +208,26 @@ class POSPage(QWidget):
         self.discount.setRange(0, 10**9); self.discount.setDecimals(currency_decimals(self._cur())); self.discount.setPrefix("خصم: ")
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
-        self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
-        self.total_big.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 8px; border-radius: 3px;")
-        totals.addWidget(self.total_big)
+        # الإجمالي: تسمية صغيرة فوق المبلغ الكبير (كنمط «المدفوع نقداً»
+        # أسفله) — التسمية والمبلغ معاً في سطر واحد كان عرضهما الأدنى
+        # يكبر مع المبلغ فيدفع محتوى الصفحة أعرض من نافذة 1024 فيُقصّ
+        # زرّا «جديدة» و«طباعة» عند العودة للصفحة وسلّتها ممتلئة.
+        # المبلغ وحده أقصر بكثير فيبقى ظاهراً كاملاً على سطر واحد
+        # مهما كبر، والتفافه احتياط أخير لا يفرض عرضاً.
+        total_box = QFrame()
+        total_box.setStyleSheet(
+            f"background: {COLORS['navy']}; border-radius: 3px;")
+        tb_lay = QVBoxLayout(total_box)
+        tb_lay.setContentsMargins(8, 6, 8, 6)
+        tb_lay.setSpacing(0)
+        total_cap = QLabel("الإجمالي النهائي")
+        total_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['gold_light']};")
+        tb_lay.addWidget(total_cap)
+        self.total_big = QLabel(fmt_money(0, self._cur()))
+        self.total_big.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['gold_light']};")
+        self.total_big.setWordWrap(True)
+        tb_lay.addWidget(self.total_big)
+        totals.addWidget(total_box)
         # التسمية فوق الخانة بدل بادئة طويلة داخلها — اللوحة أضيق فتناسب
         # الشاشات الصغيرة، والرقم يبقى كبيراً واضحاً.
         paid_lbl = QLabel("المدفوع نقداً")
@@ -222,9 +240,20 @@ class POSPage(QWidget):
         totals.addWidget(self.paid)
         # Enter: الخصم → المدفوع → ترحيل الفاتورة — بلا فأرة
         chain_enter([self.discount, self.paid], final=self._confirm)
-        self.remain_label = QLabel(f"المتبقي: {fmt_money(0, self._cur())}")
-        self.remain_label.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
-        totals.addWidget(self.remain_label)
+        # المتبقي: تسمية صغيرة فوق المبلغ الكبير — كالإجمالي تماماً.
+        self._remain_box = QFrame()
+        self._remain_box.setStyleSheet("background: white; border-radius: 3px;")
+        rb_lay = QVBoxLayout(self._remain_box)
+        rb_lay.setContentsMargins(6, 4, 6, 4)
+        rb_lay.setSpacing(0)
+        self.remain_cap = QLabel("المتبقي")
+        self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['navy']};")
+        rb_lay.addWidget(self.remain_cap)
+        self.remain_amt = QLabel(fmt_money(0, self._cur()))
+        self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']};")
+        self.remain_amt.setWordWrap(True)
+        rb_lay.addWidget(self.remain_amt)
+        totals.addWidget(self._remain_box)
         quick = FlowLayout()
         # أزرار الدفع السريع نسبية للإجمالي: المبلغ الدقيق + التقريب لأعلى
         # لأقرب 100 / 500 / 1000 — لا مبالغ مقطوعة ثابتة.
@@ -303,7 +332,7 @@ class POSPage(QWidget):
             if item.widget():
                 item.widget().deleteLater()
         rows = self.con.execute(
-            "SELECT id, name, barcode, sale_price, qty FROM products WHERE active=1 ORDER BY id LIMIT 32").fetchall()
+            "SELECT id, name, barcode, sale_price, qty, pack_qty, pack_price FROM products WHERE active=1 ORDER BY id LIMIT 32").fetchall()
         for i, r in enumerate(rows):
             b = QPushButton(f"{i:02d}\n{r['name']}\n{fmt_amount(r['sale_price'], self._cur())}")
             b.setMinimumSize(110, 64)
@@ -345,7 +374,9 @@ class POSPage(QWidget):
         else:
             self.cart[p["id"]] = {"name": p["name"], "price": price, "qty": 1,
                                   "stock": p["qty"], "code": p.get("barcode") or "",
-                                  "unit": p.get("unit") or "قطعة"}
+                                  "unit": p.get("unit") or "قطعة",
+                                  "pack_qty": p.get("pack_qty") or 0,
+                                  "pack_price": p.get("pack_price") or 0}
         self._render_lines()
 
     def _scan_barcode(self):
@@ -364,8 +395,13 @@ class POSPage(QWidget):
     def _render_lines(self):
         self.lines_table.setRowCount(len(self.cart))
         for i, (pid, it) in enumerate(self.cart.items()):
+            # عمودا العبوة من بطاقة الصنف: الكمية بالصندوق = القطع ÷ عدد
+            # القطع في العبوة، وسعر الصندوق = سعر العبوة — لا صفر دائم.
+            pack = it.get("pack_qty") or 0
+            box_qty = f"{it['qty'] / pack:g}" if pack > 0 else "0"
+            box_price = fmt_amount(it.get("pack_price") or 0, self._cur()) if pack > 0 else fmt_amount(0, self._cur())
             vals = [str(pid), it["name"], it["code"], f"{it['qty']:g}", fmt_amount(it['price'], self._cur()),
-                    "0", fmt_amount(0, self._cur()), fmt_amount(it['price'] * it['qty'], self._cur()), it["unit"]]
+                    box_qty, box_price, fmt_amount(it['price'] * it['qty'], self._cur()), it["unit"]]
             for j, v in enumerate(vals):
                 self.lines_table.setItem(i, j, QTableWidgetItem(v))
         align_numbers(self.lines_table, (3, 4, 5, 6, 7))
@@ -401,19 +437,22 @@ class POSPage(QWidget):
         _sub, total = self._totals()
         paid = self.paid.value()
         cur = self._cur()
-        self.total_big.setText(f"الإجمالي النهائي: {fmt_money(total, cur)}")
+        self.total_big.setText(fmt_money(total, cur))
         if total > 0 and paid > total:
             # دفع أكثر من الإجمالي: الباقي يُرجع للزبون — يُعرض واضحاً بدل سالب مربك
-            self.remain_label.setText(f"الباقي للزبون: {fmt_money(paid - total, cur)}")
-            self.remain_label.setStyleSheet(
-                f"font-size: 28px; font-weight: bold; color: {COLORS['green']}; "
-                f"background: {COLORS['green_bg']}; padding: 6px;")
+            self.remain_cap.setText("الباقي للزبون")
+            self.remain_amt.setText(fmt_money(paid - total, cur))
+            self._remain_box.setStyleSheet(
+                f"background: {COLORS['green_bg']}; border-radius: 3px;")
+            self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['green']};")
+            self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['green']};")
         else:
             remaining = max(0.0, total - paid)
-            self.remain_label.setText(f"المتبقي: {fmt_money(remaining, cur)}")
-            self.remain_label.setStyleSheet(
-                f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; "
-                "background: white; padding: 6px;")
+            self.remain_cap.setText("المتبقي")
+            self.remain_amt.setText(fmt_money(remaining, cur))
+            self._remain_box.setStyleSheet("background: white; border-radius: 3px;")
+            self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['navy']};")
+            self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']};")
         for key, b in self._quick_btns.items():
             if total <= 0:
                 b.setEnabled(False)

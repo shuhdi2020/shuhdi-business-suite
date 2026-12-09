@@ -169,6 +169,26 @@ class ScreensSmokeTestCase(unittest.TestCase):
         from app.ui.pos import CREDIT_CONFIRM_MSG
         self.assertIn("المدفوع لا يساوي إجمالي الفاتورة", CREDIT_CONFIRM_MSG)
 
+    # -- 4ب. عمودا العبوة في نقطة البيع من بطاقة الصنف — لا صفر دائم --
+    def test_pos_box_columns_use_pack_size(self):
+        from app.ui.pos import POSPage
+        pid2 = s.create_product(self.con, "سكر", barcode="3001",
+                                purchase_price=4000, sale_price=500, qty=100,
+                                pack_qty=12, pack_price=5000)
+        pos = POSPage(self.con, dict(ADMIN))
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid2,)).fetchone()
+        pos._add_to_cart(dict(row))
+        for _ in range(11):
+            pos._add_to_cart(dict(row))
+        # 12 قطعة والعبوة فيها 12 قطعة = عبوة واحدة بسعر العبوة
+        self.assertEqual(pos.lines_table.item(0, 5).text(), "1")
+        self.assertIn("5,000", pos.lines_table.item(0, 6).text())
+        # صنف بلا عبوة معرّفة: العمودان صفر — بلا كذب
+        row1 = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        pos._add_to_cart(dict(row1))
+        self.assertEqual(pos.lines_table.item(1, 5).text(), "0")
+        self.assertIn("0.00", pos.lines_table.item(1, 6).text())
+
     # -- 5. بطاقة العميل: حقول دلفي كاملة --
     def test_customer_card_save_and_balance(self):
         from app.ui.parties import PartiesPage
@@ -226,11 +246,11 @@ class ScreensSmokeTestCase(unittest.TestCase):
         pos._add_to_cart(dict(row))
         pos._add_to_cart(dict(row))  # الإجمالي 300
         pos.paid.setValue(500)  # دفع زائد 200
-        self.assertIn("الباقي للزبون", pos.remain_label.text())
-        self.assertIn("200.00", pos.remain_label.text())
+        self.assertIn("الباقي للزبون", pos.remain_cap.text())
+        self.assertIn("200.00", pos.remain_amt.text())
         pos.paid.setValue(100)  # دفع جزئي
-        self.assertIn("المتبقي", pos.remain_label.text())
-        self.assertIn("200.00", pos.remain_label.text())
+        self.assertIn("المتبقي", pos.remain_cap.text())
+        self.assertIn("200.00", pos.remain_amt.text())
         # عميل عليه دين قديم 450: كتابة اسمه تُظهر التحذير فوراً قبل البيع
         self.con.execute("INSERT INTO customers(name, phone, opening_balance) "
                          "VALUES('زبون مدين', '0911111111', -450)")
@@ -308,6 +328,38 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertIsNotNone(sa)
         self.assertFalse(sa.horizontalScrollBar().isVisible())
         self.assertEqual(sa.horizontalScrollBar().maximum(), 0)
+        win.close()
+
+    # -- 15ب. نقطة البيع بعرض 1024: لا قصّ بعد العودة للصفحة وسلّتها ممتلئة --
+    # (انحدار: نص «الإجمالي النهائي» يكبر مع المبلغ فيدفع عرض المحتوى
+    # فوق 800 فيُقصّ زرّا «جديدة» و«طباعة» من اليسار عند العودة للصفحة)
+    def test_pos_no_clip_after_switch_back_with_cart(self):
+        from app.ui.main_window import MainWindow
+        from PySide6.QtWidgets import QScrollArea
+        win = MainWindow(self.con, dict(ADMIN))
+        win.resize(1024, 768)
+        win.show_page("نقطة بيع")
+        pos = win.pages["نقطة بيع"]
+        win.show()
+        self.app.processEvents()
+        pid2 = s.create_product(self.con, "سكر", barcode="3001",
+                                purchase_price=4000, sale_price=500, qty=100,
+                                pack_qty=12, pack_price=5000)
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid2,)).fetchone()
+        for _ in range(12):
+            pos._add_to_cart(dict(row))
+        self.app.processEvents()
+        win.show_page("الشاشة الرئيسية")
+        self.app.processEvents()
+        win.show_page("نقطة بيع")
+        self.app.processEvents()
+        sa = pos.findChild(QScrollArea)
+        self.assertLessEqual(sa.widget().width(), sa.viewport().width())
+        self.assertEqual(sa.horizontalScrollBar().maximum(), 0)
+        btn = pos._tb_btns["جديدة"]
+        vis = btn.visibleRegion().boundingRect()
+        self.assertEqual(vis.width(), btn.width())
+        self.assertIn("6,000.00", pos.total_big.text())
         win.close()
 
     # -- 16. الدخول بـ Enter: الاسم → كلمة المرور → فتح البرنامج بلا فأرة --
