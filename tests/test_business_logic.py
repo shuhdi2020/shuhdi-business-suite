@@ -574,6 +574,21 @@ class CashAndBanksTestCase(unittest.TestCase):
         self.assertEqual(summ["card_in"], 200)
         self.assertEqual(summ["net"], 300)
 
+    def test_settlement_plain_numbers(self):
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        d = s.settlement(self.con, today, today)
+        self.assertEqual(d["sales"], 300)
+        self.assertEqual(d["cogs"], 200)
+        self.assertEqual(d["gross_profit"], 100)
+        self.assertEqual(d["net_profit"], 100)
+        self.assertEqual(d["stock_value"], 800)  # 8 قطع متبقية × 100
+        self.assertEqual(d["cash"], 1300)  # رصيد الصندوق الأولي 1000 + بيع 300
+        self.assertEqual(d["own_now"], 1300 + 800)  # نقد 1300 + بضاعة 800
+        self.assertEqual(d["after_debts"], d["own_now"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

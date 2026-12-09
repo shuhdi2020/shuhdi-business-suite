@@ -338,6 +338,26 @@ def dashboard(con, start, end):
         "stock_value": q("SELECT SUM(qty*avg_cost) FROM products WHERE active=1"),
     }
 
+def settlement(con, start, end):
+    """تصفية مبسطة بلغة واضحة (لأي شخص، حتى بلا خلفية محاسبية): رأس المال، الربح،
+    قيمة البضاعة، النقدية، ما لك وما عليك — صفحة واحدة قابلة للطباعة."""
+    d = dashboard(con, start, end)
+    q = lambda sql, p=(): con.execute(sql, p).fetchone()[0] or 0
+    capital = q("""SELECT SUM(l.credit - l.debit) FROM journal_lines l
+                   JOIN chart_of_accounts a ON a.id=l.account_id WHERE a.code='3000'""")
+    banks = q("SELECT SUM(balance) FROM banks")
+    gross = round(d["sales_today"] - d["cogs"], 3)
+    net = round(gross - d["expenses"], 3)
+    own_now = round(d["cash"] + banks + d["stock_value"] + d["customers_debt"], 3)
+    return {
+        "capital": capital,
+        "sales": d["sales_today"], "cogs": d["cogs"], "gross_profit": gross,
+        "expenses": d["expenses"], "net_profit": net,
+        "stock_value": d["stock_value"], "cash": d["cash"], "banks": banks,
+        "customers_debt": d["customers_debt"], "suppliers_due": d["suppliers_due"],
+        "own_now": own_now, "after_debts": round(own_now - d["suppliers_due"], 3),
+    }
+
 def profit(con, start, end):
     d = dashboard(con, start, end)
     d["gross_profit"] = round(d["sales_today"] - d["cogs"], 3)

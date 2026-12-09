@@ -42,14 +42,14 @@ except ImportError:
 try:
     from ..config import COLORS, BASE_CURRENCY, currency_decimals
     from ..database import init_db, get_setting
-    from ..services import profit
+    from ..services import profit, settlement
     from ..models.accounting import trial_balance
     from .printing import table_html, print_html
     from .dashboard import SummaryPanel
 except ImportError:
     from app.config import COLORS, BASE_CURRENCY, currency_decimals
     from app.database import init_db, get_setting
-    from app.services import profit
+    from app.services import profit, settlement
     from app.models.accounting import trial_balance
     from app.ui.printing import table_html, print_html
     from app.ui.dashboard import SummaryPanel
@@ -60,6 +60,104 @@ def _fmt(value, currency=BASE_CURRENCY):
         return f"{float(value or 0):,.{currency_decimals(currency)}f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
+
+
+class SettlementPanel(QWidget):
+    """تصفية مبسطة بلغة واضحة — صفحة واحدة: رأس المال، الربح، البضاعة، النقدية،
+    ما لك وما عليك. بلا مصطلحات محاسبية، قابلة للطباعة."""
+
+    def __init__(self, con, user=None, parent=None):
+        super().__init__(parent)
+        self.con, self.user = con, user
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("من:"))
+        self.from_date = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day()))
+        self.from_date.setCalendarPopup(True)
+        self.from_date.setDisplayFormat("yyyy-MM-dd")
+        bar.addWidget(self.from_date)
+        bar.addWidget(QLabel("إلى:"))
+        self.to_date = QDateEdit(QDate.currentDate())
+        self.to_date.setCalendarPopup(True)
+        self.to_date.setDisplayFormat("yyyy-MM-dd")
+        bar.addWidget(self.to_date)
+        btn = QPushButton("عرض التصفية")
+        btn.clicked.connect(self.refresh)
+        bar.addWidget(btn)
+        pbtn = QPushButton("طباعة")
+        pbtn.clicked.connect(self._on_print)
+        bar.addWidget(pbtn)
+        bar.addStretch()
+        lay.addLayout(bar)
+        self.rows = {}
+        self._data = {}
+        for key, label, color, big in [
+                ("capital", "رأس المال الذي بدأت به", COLORS["muted"], False),
+                ("sales", "مبيعات هذه الفترة", COLORS["text"], False),
+                ("cogs", "ما كلفك البيع (تكلفة البضاعة)", COLORS["text"], False),
+                ("gross_profit", "الربح الإجمالي", COLORS["green"], False),
+                ("expenses", "المصروفات", COLORS["red"], False),
+                ("net_profit", "صافي الربح", COLORS["green"], True),
+                ("stock_value", "قيمة البضاعة الموجودة الآن", COLORS["text"], False),
+                ("cash", "النقدية في الصناديق", COLORS["text"], False),
+                ("banks", "الأموال في البنوك والشركات", COLORS["text"], False),
+                ("customers_debt", "لك عند العملاء (ديون لك)", COLORS["green"], False),
+                ("suppliers_due", "عليك للموردين (ديون عليك)", COLORS["red"], False),
+                ("own_now", "إجمالي ما تملكه الآن", COLORS["navy"], True),
+                ("after_debts", "الصافي بعد خصم ما عليك", COLORS["navy"], True)]:
+            row = QHBoxLayout()
+            lab = QLabel(label)
+            lab.setStyleSheet(f"font-size: {20 if big else 16}px; {'font-weight: bold;' if big else ''} color: {COLORS['text']};")
+            val = QLabel("—")
+            val.setStyleSheet(f"font-size: {22 if big else 18}px; font-weight: bold; color: {color};")
+            row.addWidget(lab)
+            row.addStretch()
+            row.addWidget(val)
+            lay.addLayout(row)
+            self.rows[key] = (val, color, big)
+        lay.addStretch()
+        self.refresh()
+
+    def set_user(self, user):
+        self.user = user
+        self.refresh()
+
+    def refresh(self):
+        if self.con is None:
+            return
+        start = self.from_date.date().toString("yyyy-MM-dd")
+        end = self.to_date.date().toString("yyyy-MM-dd")
+        cur = get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        self._data = settlement(self.con, start, end)
+        self._data["_period"] = (start, end)
+        for key, (val, color, _big) in self.rows.items():
+            v = self._data.get(key, 0)
+            if key == "net_profit":
+                color = COLORS["green"] if v >= 0 else COLORS["red"]
+            val.setText(_fmt(v, cur) + " " + cur)
+            val.setStyleSheet(f"font-size: {22 if _big else 18}px; font-weight: bold; color: {color};")
+
+    def _on_print(self):
+        d = self._data
+        if not d:
+            return
+        cur = get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        start, end = d.get("_period", ("", ""))
+        labels = {"capital": "رأس المال الذي بدأت به", "sales": "مبيعات الفترة",
+                  "cogs": "تكلفة البضاعة", "gross_profit": "الربح الإجمالي",
+                  "expenses": "المصروفات", "net_profit": "صافي الربح",
+                  "stock_value": "قيمة البضاعة الموجودة", "cash": "النقدية في الصناديق",
+                  "banks": "الأموال في البنوك والشركات",
+                  "customers_debt": "لك عند العملاء", "suppliers_due": "عليك للموردين",
+                  "own_now": "إجمالي ما تملكه الآن", "after_debts": "الصافي بعد خصم ما عليك"}
+        rows_html = "".join(
+            f"<tr><td>{labels[k]}</td><td style='text-align:left'>{_fmt(d[k], cur)} {cur}</td></tr>"
+            for k in labels)
+        html = (f"<h2>تصفية الأرباح ورأس المال</h2><p>الفترة: {start} إلى {end}</p>"
+                f"<table border='1' cellspacing='0' cellpadding='6' style='width:100%'>{rows_html}</table>")
+        print_html(html, size="A4")
 
 
 class ReportsWidget(QWidget):
@@ -152,8 +250,10 @@ class ReportsWidget(QWidget):
         rlay.addWidget(self.table)
 
         self.summary = SummaryPanel(self.con, self.user)
+        self.settlement = SettlementPanel(self.con, self.user)
         tabs.addTab(reports_tab, "التقارير")
         tabs.addTab(self.summary, "ملخص اليوم")
+        tabs.addTab(self.settlement, "تصفية الأرباح ورأس المال")
         layout.addWidget(tabs)
 
     # ---------- واجهة عامة ----------
@@ -167,6 +267,8 @@ class ReportsWidget(QWidget):
                 self.user["permissions"] = json.loads(row["permissions"])
         if hasattr(self, "summary"):
             self.summary.set_user(self.user)
+        if hasattr(self, "settlement"):
+            self.settlement.set_user(self.user)
         self.refresh()
 
     def refresh(self):
@@ -193,6 +295,8 @@ class ReportsWidget(QWidget):
         self.summary_label.setText(" | ".join(f"{k}: {v}" for k, v in totals.items()))
         if hasattr(self, "summary"):
             self.summary.refresh()
+        if hasattr(self, "settlement"):
+            self.settlement.refresh()
 
     # ---------- توليد التقارير ----------
     def _run_report(self, key, start, end):
