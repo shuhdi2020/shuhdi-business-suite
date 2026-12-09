@@ -7,10 +7,10 @@ print_html تستخدم QPrinter و QPrintPreviewDialog للمعاينة قبل 
 import html as _html
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, APP_NAME_AR
     from ..database import get_setting
 except ImportError:  # استيراد مباشر أثناء الاختبار
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, APP_NAME_AR
     from app.database import get_setting
 
 def _fmt(value, currency=BASE_CURRENCY):
@@ -52,7 +52,7 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
     store_name = get_setting(con, "store_name", "")
     footer = get_setting(con, "receipt_footer", "شكراً لتعاملكم معنا")
     currency = inv.get("currency") or BASE_CURRENCY
-    top_tag = ""  # لا شعار — حسب الاتفاق مع المستخدم
+    top_tag = f'<div style="font-size:20px;font-weight:bold;color:#0F4C5C">{APP_NAME_AR}</div>'
     title = "فاتورة بيع" if kind == "sale" else "فاتورة شراء"
     width = "80mm" if size == "thermal" else "190mm"
     font = "12px" if size == "thermal" else "14px"

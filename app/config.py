@@ -10,8 +10,8 @@
 import os, sys
 from pathlib import Path
 
-APP_NAME = ""          # بدون اسم تجاري — يُتفق عليه لاحقاً
-APP_NAME_AR = ""       # بدون اسم تجاري — يُتفق عليه لاحقاً
+APP_NAME = "Tajer"       # الاسم التجاري (قرار المؤسس 2026-12-09)
+APP_NAME_AR = "التاجر"    # الاسم التجاري بالعربية
 TAGLINE = ""
 DEVELOPER = ""
 BASE_CURRENCY = "SDG"
@@ -65,6 +65,8 @@ COLORS = {
 FONT_FAMILY = "Segoe UI"  # خط واضح؛ على لينكس يقع تلقائياً على بديل متاح
 
 def data_dir() -> Path:
+    # مجلد بيانات المستخدم — يبقى باسم TradingSystem عمداً حتى بعد تسمية
+    # البرنامج «التاجر»، لئلا تفقد النسخ المثبتة قاعدة بياناتها القديمة.
     if sys.platform.startswith("win"):
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
         return base / "TradingSystem"

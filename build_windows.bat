@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
-REM  بناء TradingSystem — Windows فقط
-REM  يخرج الملف: dist\TradingSystem.exe
+REM  بناء Tajer — Windows فقط
+REM  يخرج الملف: dist\Tajer.exe
 REM  يُشغَّل من جذر المشروع. يتطلب Python 3.11+ واتصال إنترنت
 REM  لتثبيت الاعتماديات أول مرة فقط.
 REM  ملاحظة: لا يمكن بناء EXE ويندوز على Linux/macOS.
@@ -60,6 +60,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo [تم] الملف التنفيذي: dist\TradingSystem.exe
-echo بيانات المستخدم تُحفظ في %%APPDATA%%\TradingSystem\data.db (خارج EXE).
+echo [تم] الملف التنفيذي: dist\Tajer.exe
+echo بيانات المستخدم تُحفظ في %%APPDATA%%\Tajer\data.db (خارج EXE).
 endlocal

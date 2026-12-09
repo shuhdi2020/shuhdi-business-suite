@@ -5,7 +5,7 @@
 
 ## 1. التثبيت من ملف EXE (الأسهل)
 
-1. احصل على ملف `TradingSystem.exe` (يُبنى على Windows — انظر قسم 4).
+1. احصل على ملف `Tajer.exe` (يُبنى على Windows — انظر قسم 4).
 2. ضعه في أي مجلد تريده، مثلاً `C:\TradingSystem\`، وشغّله بالنقر المزدوج.
 3. أول تشغيل يفتح معالج الإعداد الأولي: العملة (الدينار الليبي LYD)، أسماء
    الطابعات (يمكن تركها فارغة)، تذييل الفاتورة.
@@ -51,16 +51,16 @@ pip install pyinstaller
 python -m PyInstaller delphi.spec --noconfirm --clean
 ```
 
-- يخرج الملف النهائي في: `dist\TradingSystem.exe`.
-- وزّع ملف `dist\TradingSystem.exe` وحده؛ لا حاجة لأي ملفات أخرى معه.
+- يخرج الملف النهائي في: `dist\Tajer.exe`.
+- وزّع ملف `dist\Tajer.exe` وحده؛ لا حاجة لأي ملفات أخرى معه.
 - لا يمكن بناء EXE ويندوز على Linux/macOS.
 
 ## 5. البناء عبر GitHub Actions
 
 1. ارفع المشروع إلى مستودع GitHub.
 2. من تبويب Actions شغّل العمل «Build Windows EXE» يدوياً (أو ادفع إلى `main`).
-3. نزّل الملف من Artifacts باسم `TradingSystem-Windows` — وستجد داخله
-   `TradingSystem.exe` (يحتفظ به GitHub 90 يوماً).
+3. نزّل الملف من Artifacts باسم `Tajer-Windows` — وستجد داخله
+   `Tajer.exe` (يحتفظ به GitHub 90 يوماً).
 
 ## 6. أماكن الملفات
 
