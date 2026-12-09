@@ -2,10 +2,12 @@
 """بطاقة العميل — على نمط نظام دلفي للتجارة (مواصفة الفيديو):
 - شريط أدوات: بحث، إغلاق، من/إلى، كشف حساب، كشف SMS/WhatsApp، تحديث Ctrl+R،
   إضافة F8، تعديل F7، حفظ F6، حذف F11، بحث Ctrl+F، الأول/الأخير، تراجع F5، أدوات.
-- حقول البطاقة كاملة: رقم العميل، الاسم، رصيد أول المدة (سالب = العميل مدين لنا،
-  موجب = العميل دائن)، الرصيد الحالي، سقف الدين، الهاتف (يُحفظ بصفره الأول)، الأرضي،
-  المنطقة، بداية التعامل، الإيميل، المندوب، الباركود، ملاحظات، نوع الزبون عام/خاص،
-  نوع البيع قطاعي/جملة1/جملة2/تكلفة، مورد/زبون/عام، خصم مكتسب/مسموح به.
+- حقول البطاقة: رقم العميل، الاسم، رصيد أول المدة (سالب = العميل مدين لنا،
+  موجب = العميل دائن)، الرصيد الحالي، سقف الدين، الهاتف (يُحفظ بصفره الأول)،
+  المنطقة، ملاحظات، نوع الزبون عام/خاص،
+  نوع البيع قطاعي/جملة1/جملة2/تكلفة، مورد/زبون/عام، خصم مسموح به.
+  (الحقول النادرة — الأرضي، بداية التعامل، الإيميل، المندوب، الباركود —
+  أُزيلت من البطاقة بأمر شُهدي 2026-12-09؛ أعمدتها وقيمها القديمة محفوظة.)
 - القائمة الجانبية: 15 زر كشوفات — كلها حقيقية وتعمل.
 - الجدول السفلي بأعمدة دلفي السبعة.
 - تبويب ثانٍ للموردين (نفس حقول الطرف مع رصيد أول المدة).
@@ -181,12 +183,11 @@ class _CustomerCard(QWidget):
         self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("مثال: 0912345678")
         # ذكي: كتابة هاتف عميل موجود تملأ بطاقته ورصيده فوراً — بلا بحث
         self.f_phone.textChanged.connect(self._on_phone_typed)
-        self.f_landline = QLineEdit()
+        # الحقول النادرة أُزيلت من البطاقة (أمر شُهدي 2026-12-09): الهاتف
+        # الأرضي، بداية التعامل، الإيميل، المندوب، الباركود — أعمدة قاعدة
+        # البيانات وقيمها القديمة محفوظة؛ والتقارير (حسب المندوبين) وقائمة
+        # العملاء وسطر نقطة البيع تعرض البيانات القديمة كما هي.
         self.f_region = QComboBox(); self.f_region.setEditable(True)
-        self.f_start = QDateEdit(QDate.currentDate()); self.f_start.setDisplayFormat("yyyy-MM-dd")
-        self.f_email = QLineEdit()
-        self.f_rep = QComboBox(); self.f_rep.setEditable(True)
-        self.f_barcode = QLineEdit()
         self.f_notes = QLineEdit()
         form.addWidget(_flabel("رقم العميل:"), 0, 0); form.addWidget(self.f_id, 0, 1)
         form.addWidget(_flabel("اسم العميل:"), 0, 2); form.addWidget(self.f_name, 0, 3)
@@ -195,13 +196,8 @@ class _CustomerCard(QWidget):
         form.addWidget(_flabel("الرصيد الحالي:"), 1, 2); form.addWidget(self.f_current, 1, 3)
         form.addWidget(_flabel("سقف الدين:"), 2, 0); form.addWidget(self.f_credit_limit, 2, 1)
         form.addWidget(_flabel("الهاتف النقال:"), 2, 2); form.addWidget(self.f_phone, 2, 3)
-        form.addWidget(_flabel("الهاتف الأرضي:"), 3, 0); form.addWidget(self.f_landline, 3, 1)
-        form.addWidget(_flabel("المنطقة:"), 3, 2); form.addWidget(self.f_region, 3, 3)
-        form.addWidget(_flabel("بداية التعامل:"), 4, 0); form.addWidget(self.f_start, 4, 1)
-        form.addWidget(_flabel("الإيميل:"), 4, 2); form.addWidget(self.f_email, 4, 3)
-        form.addWidget(_flabel("المندوب:"), 5, 0); form.addWidget(self.f_rep, 5, 1)
-        form.addWidget(_flabel("الباركود:"), 5, 2); form.addWidget(self.f_barcode, 5, 3)
-        form.addWidget(_flabel("ملاحظات:"), 6, 0); form.addWidget(self.f_notes, 6, 1, 1, 3)
+        form.addWidget(_flabel("المنطقة:"), 3, 0); form.addWidget(self.f_region, 3, 1, 1, 3)
+        form.addWidget(_flabel("ملاحظات:"), 4, 0); form.addWidget(self.f_notes, 4, 1, 1, 3)
         # نوع الزبون / نوع البيع / التصنيف / الخصومات
         type_row = QHBoxLayout()
         self.g_cust_type = QButtonGroup(self)
@@ -210,7 +206,7 @@ class _CustomerCard(QWidget):
         self.g_cust_type.addButton(self.r_general); self.g_cust_type.addButton(self.r_special)
         type_row.addWidget(QLabel("نوع الزبون:")); type_row.addWidget(self.r_general); type_row.addWidget(self.r_special)
         type_row.addStretch()
-        form.addLayout(type_row, 7, 0, 1, 4)
+        form.addLayout(type_row, 5, 0, 1, 4)
         sale_row = QHBoxLayout()
         self.g_sale_type = QButtonGroup(self)
         self.sale_radios = {}
@@ -222,7 +218,7 @@ class _CustomerCard(QWidget):
         self.sale_radios["قطاعي"].setChecked(True)
         sale_row.insertWidget(0, QLabel("نوع البيع:"))
         sale_row.addStretch()
-        form.addLayout(sale_row, 8, 0, 1, 4)
+        form.addLayout(sale_row, 6, 0, 1, 4)
         cls_row = QHBoxLayout()
         self.c_is_supplier = QCheckBox("مورد")
         self.c_is_customer = QCheckBox("زبون"); self.c_is_customer.setChecked(True)
@@ -230,14 +226,14 @@ class _CustomerCard(QWidget):
         cls_row.addWidget(self.c_is_supplier); cls_row.addWidget(self.c_is_customer); cls_row.addWidget(self.c_is_general)
         cls_row.insertWidget(0, QLabel("تصنيف العميل:"))
         cls_row.addStretch()
-        form.addLayout(cls_row, 9, 0, 1, 4)
+        form.addLayout(cls_row, 7, 0, 1, 4)
         disc_row = QHBoxLayout()
         # «خصم مكتسب» أُزيل: خانة ميتة — تُحفظ فقط ولا تؤثر في أي سعر أو
         # تقرير. بقي «خصم مسموح به» وحده (خصم الجملة في البيع).
         self.f_allowed = QDoubleSpinBox(); self.f_allowed.setRange(0, 100); self.f_allowed.setDecimals(2); self.f_allowed.setSuffix(" %")
         disc_row.addWidget(QLabel("خصم مسموح به:")); disc_row.addWidget(self.f_allowed)
         disc_row.addStretch()
-        form.addLayout(disc_row, 10, 0, 1, 4)
+        form.addLayout(disc_row, 8, 0, 1, 4)
         # أزرار العمليات على العميل
         ops = QHBoxLayout()
         self.b_collect = QPushButton("استلام مبلغ من عميل"); self.b_collect.setObjectName("gold")
@@ -246,7 +242,7 @@ class _CustomerCard(QWidget):
         self.b_pay.clicked.connect(lambda: self._collect("out"))
         self.b_pos = QPushButton("نقطة بيع"); self.b_pos.clicked.connect(self._go_pos)
         ops.addWidget(self.b_collect); ops.addWidget(self.b_pay); ops.addWidget(self.b_pos)
-        form.addLayout(ops, 11, 0, 1, 4)
+        form.addLayout(ops, 9, 0, 1, 4)
         mid.addWidget(card_box, 2)
         # القائمة الجانبية: 15 زر كشوفات
         side_box = QGroupBox("كشوفات العميل")
@@ -335,15 +331,15 @@ class _CustomerCard(QWidget):
         start, end = self._period()
         ReportDialog(self, title, headers, rows, totals, period=f"{start} إلى {end}").exec()
     def _fill_combos(self):
-        for combo, col in ((self.f_region, "region"), (self.f_rep, "sales_rep")):
-            cur = combo.currentText()
-            vals = [r[0] for r in self.con.execute(
-                f"SELECT DISTINCT {col} FROM customers WHERE {col} IS NOT NULL AND {col}<>'' ORDER BY {col}").fetchall()]
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(vals)
-            combo.setCurrentText(cur)
-            combo.blockSignals(False)
+        # المنطقة وحدها — المندوب أُزيل من البطاقة (حقل نادر).
+        cur = self.f_region.currentText()
+        vals = [r[0] for r in self.con.execute(
+            "SELECT DISTINCT region FROM customers WHERE region IS NOT NULL AND region<>'' ORDER BY region").fetchall()]
+        self.f_region.blockSignals(True)
+        self.f_region.clear()
+        self.f_region.addItems(vals)
+        self.f_region.setCurrentText(cur)
+        self.f_region.blockSignals(False)
     # ---------- العرض والتحديد ----------
     def refresh(self):
         if self.con is None:
@@ -420,13 +416,7 @@ class _CustomerCard(QWidget):
             "font-size: 18px; font-weight: bold;")
         self.f_credit_limit.setValue(row["credit_limit"] or 0)
         self.f_phone.setText(row["phone"] or "")
-        self.f_landline.setText(row["landline"] or "")
         self.f_region.setCurrentText(row["region"] or "")
-        if row["start_date"]:
-            self.f_start.setDate(QDate.fromString(row["start_date"], "yyyy-MM-dd"))
-        self.f_email.setText(row["email"] or "")
-        self.f_rep.setCurrentText(row["sales_rep"] or "")
-        self.f_barcode.setText(row["barcode"] or "")
         self.f_notes.setText(row["notes"] or "")
         (self.r_special if row["customer_type"] == "خاص" else self.r_general).setChecked(True)
         self.sale_radios.get(row["sale_type"] or "قطاعي", self.sale_radios["قطاعي"]).setChecked(True)
@@ -438,15 +428,12 @@ class _CustomerCard(QWidget):
     def _clear_form(self):
         self.current_id = None
         self.editing = True
-        for w in (self.f_id, self.f_name, self.f_phone, self.f_landline, self.f_email,
-                  self.f_barcode, self.f_notes):
+        for w in (self.f_id, self.f_name, self.f_phone, self.f_notes):
             w.clear()
         self.f_opening.setValue(0)
         self.f_current.clear()
         self.f_credit_limit.setValue(0)
         self.f_region.setCurrentText("")
-        self.f_rep.setCurrentText("")
-        self.f_start.setDate(QDate.currentDate())
         self.r_general.setChecked(True)
         self.sale_radios["قطاعي"].setChecked(True)
         self.c_is_supplier.setChecked(False)
@@ -468,12 +455,11 @@ class _CustomerCard(QWidget):
             msg_warn(self, "خطأ", "أدخل اسم العميل.")
             return
         phone = _clean_phone(self.f_phone.text())
-        landline = _clean_phone(self.f_landline.text())
         cust_type = "خاص" if self.r_special.isChecked() else "عام"
         sale_type = next((k for k, rb in self.sale_radios.items() if rb.isChecked()), "قطاعي")
-        vals = (name, phone, self.f_region.currentText().strip(), self.f_rep.currentText().strip(),
-                self.f_barcode.text().strip(), landline, self.f_email.text().strip(),
-                self.f_start.date().toString("yyyy-MM-dd"), self.f_notes.text().strip(),
+        # الحقول النادرة (أرضي/بداية/إيميل/مندوب/باركود) ليست في الحفظ —
+        # قيمها القديمة تبقى في قاعدة البيانات كما هي.
+        vals = (name, phone, self.f_region.currentText().strip(), self.f_notes.text().strip(),
                 cust_type, sale_type, self.f_allowed.value(),
                 1 if self.c_is_supplier.isChecked() else 0,
                 1 if self.c_is_customer.isChecked() else 0,
@@ -481,18 +467,18 @@ class _CustomerCard(QWidget):
         try:
             if self.current_id:
                 self.con.execute(
-                    """UPDATE customers SET name=?, phone=?, region=?, sales_rep=?, barcode=?,
-                       landline=?, email=?, start_date=?, notes=?, customer_type=?, sale_type=?,
+                    """UPDATE customers SET name=?, phone=?, region=?, notes=?,
+                       customer_type=?, sale_type=?,
                        allowed_discount=?, is_supplier=?, is_customer=?,
                        credit_limit=?, opening_balance=? WHERE id=?""",
                     vals + (self.current_id,))
             else:
                 cur = self.con.cursor()
                 cur.execute(
-                    """INSERT INTO customers(name, phone, region, sales_rep, barcode, landline, email,
-                       start_date, notes, customer_type, sale_type, allowed_discount,
+                    """INSERT INTO customers(name, phone, region, notes, customer_type,
+                       sale_type, allowed_discount,
                        is_supplier, is_customer, credit_limit, opening_balance)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""", vals)
                 self.current_id = cur.lastrowid
             self.con.commit()
         except Exception as e:

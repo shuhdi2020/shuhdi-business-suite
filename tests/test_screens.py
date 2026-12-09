@@ -189,7 +189,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(pos.lines_table.item(1, 5).text(), "0")
         self.assertIn("0.00", pos.lines_table.item(1, 6).text())
 
-    # -- 5. بطاقة العميل: حقول دلفي كاملة --
+    # -- 5. بطاقة العميل مختصرة: بلا الحقول النادرة --
     def test_customer_card_save_and_balance(self):
         from app.ui.parties import PartiesPage
         page = PartiesPage(self.con, dict(ADMIN))
@@ -200,7 +200,6 @@ class ScreensSmokeTestCase(unittest.TestCase):
         card.f_name.setText("عبدالرحمن الجنيدي")
         card.f_phone.setText("091245697")  # بصفر أول — يجب أن يُحفظ كما هو
         card.f_region.setCurrentText("مصراتة")
-        card.f_rep.setCurrentText("سليم")
         card.f_opening.setValue(-450)  # مدين لنا 450
         card.sale_radios["جملة 1"].setChecked(True)
         card._save()
@@ -209,8 +208,38 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(row["phone"], "091245697")  # الصفر الأول محفوظ
         self.assertEqual(row["sale_type"], "جملة 1")
         self.assertEqual(row["region"], "مصراتة")
-        self.assertEqual(row["sales_rep"], "سليم")
         self.assertEqual(s.customer_balance(self.con, row["id"]), -450)
+        page.close()
+
+    # -- 5ب. الحقول النادرة غير موجودة في بطاقة العميل أصلاً (أرضي،
+    # بداية تعامل، إيميل، مندوب، باركود) — بلا خانة ولا تسمية ولا سمة —
+    # وقيمها القديمة في قاعدة البيانات تبقى محفوظة عند الحفظ.
+    def test_customer_card_has_no_rare_fields(self):
+        from PySide6.QtWidgets import QLabel
+        from app.ui.parties import PartiesPage
+        page = PartiesPage(self.con, dict(ADMIN))
+        card = page.cust_tab
+        for attr in ("f_landline", "f_start", "f_email", "f_rep", "f_barcode"):
+            self.assertFalse(hasattr(card, attr), f"بطاقة العميل ما زالت تحمل {attr}")
+        labels = [w.text() for w in card.findChildren(QLabel)]
+        for gone in ("الهاتف الأرضي", "بداية التعامل", "الإيميل", "المندوب", "الباركود"):
+            self.assertFalse(any(gone in t for t in labels), f"تسمية {gone!r} ما زالت في البطاقة")
+        # قيمة قديمة في عمود نادر تبقى بعد حفظ البطاقة (لا تُمسح)
+        self.con.execute(
+            "INSERT INTO customers(name, phone, landline, email, start_date, sales_rep, barcode)"
+            " VALUES('قديم', '0911111111', '0183111111', 'q@example.com', '2020-01-01', 'سليم', 'C-1')")
+        self.con.commit()
+        row = self.con.execute("SELECT id FROM customers WHERE name='قديم'").fetchone()
+        card._load_customer(row["id"])
+        card.f_name.setText("قديم معدل")
+        card._save()
+        row2 = self.con.execute("SELECT * FROM customers WHERE id=?", (row["id"],)).fetchone()
+        self.assertEqual(row2["landline"], "0183111111")
+        self.assertEqual(row2["email"], "q@example.com")
+        self.assertEqual(row2["start_date"], "2020-01-01")
+        self.assertEqual(row2["sales_rep"], "سليم")
+        self.assertEqual(row2["barcode"], "C-1")
+        page.close()
 
     # -- 6ب. ترقيم الفواتير مهني وبسيط: متسلسل 000001… بلا ترقيم دلفي
     # (97000001)، وبلا لافتة حمراء «رقم الفاتورة» معروضة قبل البيع —
