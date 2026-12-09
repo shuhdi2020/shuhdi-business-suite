@@ -15,12 +15,13 @@ importlib ولا تحميل ديناميكي بأسماء نصية ولا صفح
 بدون اسم تجاري وبدون شعار — العنوان محايد إلى حين الاتفاق على الاسم.
 """
 import traceback
+from datetime import datetime
 from pathlib import Path
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
                                QStackedWidget, QStatusBar, QMenuBar, QToolBar,
                                QDialog, QLabel, QPushButton, QMessageBox, QFrame,
                                QLineEdit, QGridLayout)
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QAction
 from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label
 from ..database import get_setting
@@ -120,6 +121,19 @@ class AboutDialog(QDialog):
         lay.addWidget(btn)
 
 
+# أسماء الأيام والشهور بالعربية لعرض التاريخ والساعة في شريط الحالة.
+_DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+_MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+              "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+
+
+def clock_text(now=None):
+    """نص التاريخ والساعة الحية، مثال: «الأربعاء 09 ديسمبر 2026 | 09:05:22»."""
+    now = now or datetime.now()
+    return (f"{_DAYS_AR[now.weekday()]} {now.day:02d} {_MONTHS_AR[now.month - 1]} "
+            f"{now.year} | {now.hour:02d}:{now.minute:02d}:{now.second:02d}")
+
+
 # (العنوان، مفتاح الصلاحية، صنف الصفحة)
 PAGES = [
     ("الشاشة الرئيسية", "", DashboardPage),
@@ -183,6 +197,16 @@ class MainWindow(QMainWindow):
             f"المستخدم: {user.get('full_name') or user.get('username')} — الدور: {user.get('role')} — "
             f"العملة: {get_setting(con, 'base_currency', BASE_CURRENCY)}")
         self.setStatusBar(status)
+        # ساعة وتاريخ حيّان في شريط الحالة (مثل الأنظمة الكبيرة)، يتحدثان كل ثانية.
+        self._clock_label = QLabel(clock_text())
+        self._clock_label.setStyleSheet("font-weight: bold;")
+        status.addPermanentWidget(self._clock_label)
+        self._clock_timer = QTimer(self)
+        self._clock_timer.timeout.connect(self._tick_clock)
+        self._clock_timer.start(1000)
+
+    def _tick_clock(self):
+        self._clock_label.setText(clock_text())
 
     def _build_page(self, title, cls):
         """يبني صفحة من صنفها المستورد ثابتاً؛ أي فشل يرفع الخطأ ولا يُخفى بصفحة بديلة."""
