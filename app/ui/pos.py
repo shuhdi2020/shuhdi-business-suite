@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
-from ..config import BASE_CURRENCY, currency_decimals
+from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
 from ..database import get_setting, set_setting
 from .theme import has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button, fit_table
@@ -136,10 +136,10 @@ class POSPage(QWidget):
         head = QGridLayout(head_box)
         head.setSpacing(8)
         self.inv_label = QLabel("رقم الفاتورة: —")
-        self.inv_label.setStyleSheet("font-size: 20px; font-weight: bold; color: #C0392B;")
+        self.inv_label.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['red']};")
         head.addWidget(self.inv_label, 0, 0)
         self.sale_kind = QLabel("مبيعات نقدية")
-        self.sale_kind.setStyleSheet("font-size: 16px; font-weight: bold; color: #1F5FA8;")
+        self.sale_kind.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['royal']};")
         head.addWidget(self.sale_kind, 0, 1)
         head.addWidget(QLabel("العميل:"), 0, 2)
         self.customer_edit = QLineEdit()
@@ -185,7 +185,7 @@ class POSPage(QWidget):
         totals_box = QFrame()
         totals_box.setObjectName("totalsPanel")
         totals_box.setStyleSheet(
-            "QFrame#totalsPanel { background: white; border: 1px solid #1F5FA8; border-radius: 4px; }")
+            f"QFrame#totalsPanel {{ background: white; border: 1px solid {COLORS['royal']}; border-radius: 4px; }}")
         totals = QVBoxLayout(totals_box)
         totals.setSpacing(6)
         self.discount = QDoubleSpinBox()
@@ -193,23 +193,23 @@ class POSPage(QWidget):
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
         self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
-        self.total_big.setStyleSheet("font-size: 24px; font-weight: bold; color: #FFD34D; background: #1F5FA8; padding: 6px; border-radius: 3px;")
+        self.total_big.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 6px; border-radius: 3px;")
         totals.addWidget(self.total_big)
         self.paid = QDoubleSpinBox()
         self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur())); self.paid.setPrefix("المدفوع نقداً: ")
-        self.paid.setStyleSheet("font-size: 20px; font-weight: bold; color: #1E8E5A; background: #E6F4EA; border: 2px solid #1E8E5A;")
+        self.paid.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
         self.card_paid = QDoubleSpinBox()
         self.card_paid.setRange(0, 10**9); self.card_paid.setDecimals(currency_decimals(self._cur())); self.card_paid.setPrefix("المدفوع بطاقة: ")
-        self.card_paid.setStyleSheet("font-size: 20px; font-weight: bold; color: #17808A; background: #E6F4F4; border: 2px solid #17808A;")
+        self.card_paid.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['royal']}; background: #E6F4F4; border: 2px solid {COLORS['royal']};")
         self.card_paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.card_paid)
         self.bank_combo = QComboBox()
         self.bank_combo.setPlaceholderText("بنك البطاقة…")
         totals.addWidget(self.bank_combo)
         self.remain_label = QLabel("المتبقي: 0.00 SDG")
-        self.remain_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #1F5FA8; background: white; padding: 6px;")
+        self.remain_label.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
         quick = QHBoxLayout()
         # أزرار الدفع السريع نسبية للإجمالي: المبلغ الدقيق + التقريب لأعلى

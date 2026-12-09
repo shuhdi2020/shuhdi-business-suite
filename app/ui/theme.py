@@ -78,12 +78,11 @@ def fmt_qty(value):
 
 
 def apply_theme(app):
-    """ستايل Qt موحد على نمط الفيديو: شريط علوي أزرق داكن جداً #0A2A5E،
-    أزرار وشبكات أزرق ملكي #1F5FA8، خلفيات رمادي فاتح، حقول بيضاء بحد رمادي،
-    رأس جدول أزرق، صف محدد أزرق فاتح، خط Tahoma/Segoe UI."""
+    """ستايل Qt موحد باللوحة العصرية: تركوازي عميق + ذهبي، خلفية فاتحة نظيفة،
+    خط Segoe UI، تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
     c = COLORS
     app.setStyleSheet(f"""
-    QWidget {{ font-family: "Tahoma", "{FONT_FAMILY}", sans-serif; font-size: 13px; color: {c['text']}; background: {c['light_grey']}; }}
+    QWidget {{ font-family: "{FONT_FAMILY}", "Tahoma", sans-serif; font-size: 13px; color: {c['text']}; background: {c['light_grey']}; }}
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
@@ -103,7 +102,7 @@ def apply_theme(app):
     QPushButton:hover {{ background: {c['royal_light']}; }}
     QPushButton:pressed {{ background: {c['royal_dark']}; }}
     QPushButton:disabled {{ background: #B9C4CE; border-color: #AEB8C2; color: #6B7A88; }}
-    QPushButton#gold {{ background: {c['green']}; border-color: #14663F; }}
+    QPushButton#gold {{ background: {c['green']}; border-color: #157347; }}
     QPushButton#gold:hover {{ background: #27A468; }}
     QPushButton#danger {{ background: {c['red']}; border-color: #922B21; }}
     QPushButton#danger:hover {{ background: #D35446; }}
@@ -196,17 +195,17 @@ def tidy_page(page, hmargin=10, vmargin=8, spacing=8):
 
 
 # ---------- أيقونات مرسومة برمجياً (لا توجد ملفات صور في المشروع) ----------
-# كل زر شريط في الفيديو له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
+# كل زر شريط له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
 # حتى تعمل في الـ EXE دون ملفات خارجية. الألوان من لوحة المشروع نفسها (لا قيم جديدة).
 _ICON_COLORS = {
-    "cube": "#1F5FA8", "cart": "#1E8E5A", "receipt": "#B7791F", "register": "#1F5FA8",
-    "import": "#0E7490", "person": "#1F5FA8", "banknote": "#1E8E5A", "building": "#0A2A5E",
-    "employee": "#B7791F", "coins": "#C0392B", "chart": "#1F5FA8", "document": "#5A6B7A",
-    "plus": "#1E8E5A", "pencil": "#1F5FA8", "disk": "#1F5FA8", "trash": "#C0392B",
-    "first": "#1F5FA8", "last": "#1F5FA8", "undo": "#B7791F", "gear": "#5A6B7A",
-    "search": "#1F5FA8", "refresh": "#1E8E5A", "clock": "#B7791F", "tag": "#1F5FA8",
-    "dots": "#5A6B7A", "printer": "#1F5FA8", "idcard": "#1F5FA8", "check": "#1E8E5A",
-    "close": "#C0392B",
+    "cube": "#17808A", "cart": "#1E9E6A", "receipt": "#C9A227", "register": "#17808A",
+    "import": "#2A9BB0", "person": "#17808A", "banknote": "#1E9E6A", "building": "#0F4C5C",
+    "employee": "#C9A227", "coins": "#D64545", "chart": "#17808A", "document": "#5A6B7A",
+    "plus": "#1E9E6A", "pencil": "#17808A", "disk": "#17808A", "trash": "#D64545",
+    "first": "#17808A", "last": "#17808A", "undo": "#C9A227", "gear": "#5A6B7A",
+    "search": "#17808A", "refresh": "#1E9E6A", "clock": "#C9A227", "tag": "#17808A",
+    "dots": "#5A6B7A", "printer": "#17808A", "idcard": "#17808A", "check": "#1E9E6A",
+    "close": "#D64545",
 }
 
 
@@ -402,7 +401,7 @@ def toolbar_icon(kind, color=None, size=40):
 
 
 def page_icon_button(label, kind, slot):
-    """زر أدوات صفحة على نمط الفيديو: أيقونة بيضاء فوق التسمية والاختصار، خلفية ملكية."""
+    """زر أدوات صفحة: أيقونة بيضاء فوق التسمية والاختصار، خلفية تركوازية."""
     from PySide6.QtWidgets import QToolButton
     from PySide6.QtCore import QSize, Qt
     b = QToolButton()
@@ -412,11 +411,10 @@ def page_icon_button(label, kind, slot):
     b.setText(label)
     b.setMinimumSize(80, 56)
     b.setStyleSheet(
-        "QToolButton { background: #1F5FA8; color: white; border: 1px solid #174A7C; "
+        f"QToolButton {{ background: {COLORS['royal']}; color: white; border: 1px solid {COLORS['royal_dark']}; "
         "border-radius: 3px; font-weight: bold; font-size: 10px; min-width: 78px; "
-        "min-height: 54px; padding: 3px 4px; }"
-        "QToolButton:hover { background: #2A6FC0; }"
-        "QToolButton:pressed { background: #174A7C; }"
+        f"min-height: 54px; padding: 3px 4px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
+        f"QToolButton:pressed {{ background: {COLORS['royal_dark']}; }} "
         "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
     b.clicked.connect(slot)
     return b
