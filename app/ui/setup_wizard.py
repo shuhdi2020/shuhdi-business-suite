@@ -4,7 +4,8 @@
 لا توجد كلمة مرور افتراضية: يختار المستخدم اسم المستخدم وكلمة المرور
 الخاصين بحساب المدير أثناء الإعداد الأولي."""
 from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QLineEdit,
-                               QComboBox, QLabel, QScrollArea, QWidget)
+                               QComboBox, QLabel, QScrollArea, QWidget,
+                               QHBoxLayout, QPushButton)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from ..config import BASE_CURRENCY, CURRENCIES, COLORS, currency_name
@@ -163,6 +164,18 @@ class SetupWizard(QWizard):
         self.setButtonText(QWizard.BackButton, "السابق")
         self.setButtonText(QWizard.CommitButton, "تأكيد")
         self.setButtonText(QWizard.CancelButton, "إلغاء")
+
+        # المحاذاة في كل شيء حتى الأزرار: تخطيط أزرار QWizard فيه فاصل
+        # مرن في البداية فقط فيدفع الأزرار كلها لليسار (مجموعة الأزرار
+        # كانت تبدأ من x=11 في نافذة 760 بينما المنتصف 380)؛ نضيف
+        # فاصلاً مرناً في النهاية فيتوسط صف الأزرار في أي عرض.
+        for _lay in self.findChildren(QHBoxLayout):
+            _has_btn = any(
+                isinstance(_lay.itemAt(i).widget(), QPushButton)
+                for i in range(_lay.count()))
+            if _has_btn:
+                _lay.addStretch(1)
+                break
 
         # Enter يمشي بين الخانات وآخر خانة تنفذ — كما في شاشة الدخول تماماً:
         # في صفحة المحل والطابعات ينتقل للصفحة التالية، وفي حساب المدير

@@ -440,6 +440,33 @@ class ScreensSmokeTestCase(unittest.TestCase):
             finally:
                 dlg.close()
 
+    # -- 15و. أزرار المعالج في المنتصف تماماً في كل صفحة وعرض —
+    # (انحدار: تخطيط أزرار QWizard فيه فاصل مرن في البداية فقط فكانت
+    # مجموعة الأزرار متكتلة في اليسار — مركزها 222 في نافذة 760
+    # بدل 380 — والمحاذاة مطلوبة في كل شيء حتى الأزرار)
+    def test_wizard_buttons_centered_on_every_page(self):
+        from PySide6.QtWidgets import QPushButton
+        from app.ui.setup_wizard import SetupWizard
+        for width in (760, 1300):
+            wiz = SetupWizard(self.con)
+            try:
+                wiz.resize(width, 660)
+                wiz.show()
+                for page in range(3):
+                    wiz.setCurrentId(page)
+                    QApplication.processEvents()
+                    vis = [b for b in wiz.findChildren(QPushButton)
+                           if b.isVisible()]
+                    self.assertTrue(vis, f"لا أزرار ظاهرة في صفحة {page}")
+                    center = (min(b.x() for b in vis)
+                              + max(b.x() + b.width() for b in vis)) / 2
+                    self.assertAlmostEqual(
+                        center, width / 2, delta=2,
+                        msg=f"أزرار المعالج ليست في المنتصف: عرض {width} "
+                            f"صفحة {page} مركزها {center} بدل {width / 2}")
+            finally:
+                wiz.close()
+
     # -- 16. الدخول بـ Enter: الاسم → كلمة المرور → فتح البرنامج بلا فأرة --
     def test_login_enter_chain(self):
         from app.ui.login import LoginDialog
