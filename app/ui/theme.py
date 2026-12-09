@@ -381,6 +381,20 @@ def _draw_glyph(p, kind, r, c):
     elif kind == "close":
         line(x + 8, y + 8, x + w - 8, y + h - 8, c, 5)
         line(x + w - 8, y + 8, x + 8, y + h - 8, c, 5)
+    elif kind == "whatsapp":
+        # فقاعة واتساب خضراء + سماعة بيضاء (قوس سميك + طرفان)
+        import math
+        ell(x + 1, y + 1, w - 2, h - 2, "#25D366")
+        r = min(w, h) * 0.30
+        p.setPen(QPen(QColor("white"), max(3, int(min(w, h) * 0.14)), Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 135 * 16, 180 * 16)
+        p.setPen(Qt.NoPen)
+        d = max(4, int(min(w, h) * 0.14))
+        for ang in (135, 315):
+            ex = cx + r * math.cos(math.radians(ang))
+            ey = cy - r * math.sin(math.radians(ang))
+            ell(ex - d / 2, ey - d / 2, d, d, "white")
     else:
         ell(x + 6, y + 6, w - 12, h - 12, c)
 
@@ -398,6 +412,39 @@ def toolbar_icon(kind, color=None, size=40):
     _draw_glyph(painter, kind, QRect(2, 2, size - 4, size - 4), QColor(base))
     painter.end()
     return QIcon(px)
+
+
+SUPPORT_PHONE = "0928251520"
+SUPPORT_WHATSAPP = "https://wa.me/249928251520"
+
+
+def developer_credit():
+    """بيانات المصمم: سطر الاسم + صف واتساب الدعم (أيقونة + رقم رابط يفتح واتساب)."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+    from PySide6.QtCore import Qt, QSize
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(4)
+    name = QLabel("تطوير وتصميم: شُهدي حيدر")
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
+    v.addWidget(name)
+    row = QWidget()
+    h = QHBoxLayout(row)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(6)
+    h.setAlignment(Qt.AlignCenter)
+    icon = QLabel()
+    icon.setPixmap(toolbar_icon("whatsapp", size=22).pixmap(QSize(22, 22)))
+    h.addWidget(icon)
+    text = QLabel(f'الدعم الفني عبر واتساب: <a href="{SUPPORT_WHATSAPP}" '
+                  f'style="color:#1E9E6A; font-weight:bold;">{SUPPORT_PHONE}</a>')
+    text.setOpenExternalLinks(True)
+    text.setStyleSheet(f"font-size: 14px; color: {COLORS['muted']};")
+    h.addWidget(text)
+    v.addWidget(row)
+    return box
 
 
 def page_icon_button(label, kind, slot):

@@ -25,7 +25,7 @@ from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QAction
 from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label, APP_NAME_AR
 from ..database import get_setting
-from .theme import has_perm, load_permissions, toolbar_icon
+from .theme import has_perm, load_permissions, toolbar_icon, developer_credit
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
@@ -116,10 +116,7 @@ class AboutDialog(QDialog):
         _cur = get_setting(con, "base_currency", BASE_CURRENCY) if con is not None else BASE_CURRENCY
         lay.addWidget(QLabel(f"العملة الأساسية: {currency_label(_cur)}."))
         lay.addWidget(QLabel("الشعار: يُركَّب لاحقاً."))
-        dev = QLabel('تطوير وتصميم: شُهدي حيدر — الدعم الفني: '
-                     '<a href="https://wa.me/249928251520">0928251520</a>')
-        dev.setOpenExternalLinks(True)
-        lay.addWidget(dev)
+        lay.addWidget(developer_credit())
         btn = QPushButton("إغلاق")
         btn.clicked.connect(self.accept)
         lay.addWidget(btn)

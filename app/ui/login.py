@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineE
 from PySide6.QtCore import Qt
 from ..config import COLORS, APP_NAME_AR
 from ..services import check_pw, hash_pw
+from .theme import developer_credit
 
 
 class ChangePasswordDialog(QDialog):
@@ -55,12 +56,7 @@ class LoginDialog(QDialog):
         brand.setAlignment(Qt.AlignCenter)
         brand.setStyleSheet(f"font-size: 40px; font-weight: bold; color: {COLORS['navy']};")
         lay.addWidget(brand)
-        dev = QLabel('تطوير وتصميم: شُهدي حيدر — الدعم الفني: '
-                     '<a href="https://wa.me/249928251520">0928251520</a>')
-        dev.setAlignment(Qt.AlignCenter)
-        dev.setOpenExternalLinks(True)
-        dev.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
-        lay.addWidget(dev)
+        lay.addWidget(developer_credit())
         title = QLabel("تسجيل الدخول"); title.setObjectName("title"); title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
         sub = QLabel("سجّل الدخول للمتابعة"); sub.setAlignment(Qt.AlignCenter)
