@@ -17,10 +17,10 @@ from app.ui.main_window import MainWindow
 
 def _smoke_test():
     """اختبار دخان للـ EXE المبني: يبني كل الصفحات ويتحقق منها دون أي واجهة
-    تفاعلية. يُشغَّل: TradingSystem.exe --smoke-test (مع QT_QPA_PLATFORM=offscreen).
+    تفاعلية. يُشغَّل: Tajer.exe --smoke-test (مع QT_QPA_PLATFORM=offscreen).
     يعيد 0 ويطبع «SMOKE OK: 12 pages» عند النجاح، أو 1 عند أي فشل.
     لا يلمس قاعدة البيانات الحقيقية (ذاكرة فقط) ولا الشبكة، ولا يعرض أي حوار.
-    يكتب السجل أيضاً في ملف مؤقت %TEMP%/TradingSystem-smoke-test.log لأن
+    يكتب السجل أيضاً في ملف مؤقت %TEMP%/Tajer-smoke-test.log لأن
     الـ EXE بلا نافذة طرفية (console=False) فلا يظهر stdout."""
     import os
     import tempfile
@@ -36,7 +36,7 @@ def _smoke_test():
                 _stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
-    log_path = os.path.join(tempfile.gettempdir(), "TradingSystem-smoke-test.log")
+    log_path = os.path.join(tempfile.gettempdir(), "Tajer-smoke-test.log")
     log = open(log_path, "w", encoding="utf-8")
 
     def emit(line):
@@ -55,7 +55,7 @@ def _smoke_test():
         from app.ui.main_window import MainWindow as _MainWindow
 
         app = QApplication.instance() or QApplication(["smoke-test"])
-        app.setApplicationName("TradingSystem")  # معرّف داخلي فقط، لا يظهر للمستخدم
+        app.setApplicationName("Tajer")  # معرّف داخلي فقط، لا يظهر للمستخدم
         app.setLayoutDirection(Qt.RightToLeft)
         apply_theme(app)
 
@@ -139,7 +139,7 @@ def main():
     if "--smoke-test" in sys.argv:
         return _smoke_test()
     app = QApplication(sys.argv)
-    app.setApplicationName("TradingSystem")  # معرّف داخلي فقط، لا يظهر للمستخدم
+    app.setApplicationName("Tajer")  # معرّف داخلي فقط، لا يظهر للمستخدم
     app.setLayoutDirection(Qt.RightToLeft)
     apply_theme(app)
 

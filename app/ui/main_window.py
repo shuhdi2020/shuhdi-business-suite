@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
                                QLineEdit, QGridLayout)
 from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QAction
-from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label
+from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label, APP_NAME_AR
 from ..database import get_setting
-from .theme import has_perm, load_permissions, toolbar_icon
+from .theme import has_perm, load_permissions, toolbar_icon, developer_credit
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
@@ -102,20 +102,21 @@ class CalculatorDialog(QDialog):
 
 
 class AboutDialog(QDialog):
-    """نافذة «حول» — بدون اسم تجاري وبدون شعار إلى حين الاتفاق عليهما."""
+    """نافذة «حول» — الاسم التجاري: التاجر؛ الشعار يُركَّب لاحقاً."""
 
     def __init__(self, parent=None, con=None):
         super().__init__(parent)
         self.con = con
         self.setWindowTitle("حول")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedSize(420, 220)
+        self.setFixedSize(420, 250)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("نظام تجارة ومحاسبة — يعمل دون إنترنت."))
+        lay.addWidget(QLabel("التاجر — نظام تجارة ومحاسبة — يعمل دون إنترنت."))
         lay.addWidget(QLabel(f"الإصدار: {VERSION}"))
         _cur = get_setting(con, "base_currency", BASE_CURRENCY) if con is not None else BASE_CURRENCY
         lay.addWidget(QLabel(f"العملة الأساسية: {currency_label(_cur)}."))
-        lay.addWidget(QLabel("الاسم التجاري والشعار: لم يُتفق عليهما بعد — يُركَّبان لاحقاً."))
+        lay.addWidget(QLabel("الشعار: يُركَّب لاحقاً."))
+        lay.addWidget(developer_credit())
         btn = QPushButton("إغلاق")
         btn.clicked.connect(self.accept)
         lay.addWidget(btn)
@@ -156,7 +157,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.con, self.user = con, user
         load_permissions(con, user)
-        self.setWindowTitle("نظام التجارة والمحاسبة")
+        self.setWindowTitle(f"{APP_NAME_AR} — نظام التجارة والمحاسبة")
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1280, 800)
 

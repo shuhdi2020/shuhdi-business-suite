@@ -3,8 +3,9 @@
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QMessageBox, QFormLayout)
 from PySide6.QtCore import Qt
-from ..config import COLORS
+from ..config import COLORS, APP_NAME_AR
 from ..services import check_pw, hash_pw
+from .theme import developer_credit
 
 
 class ChangePasswordDialog(QDialog):
@@ -51,6 +52,11 @@ class LoginDialog(QDialog):
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
+        brand = QLabel(APP_NAME_AR)
+        brand.setAlignment(Qt.AlignCenter)
+        brand.setStyleSheet(f"font-size: 40px; font-weight: bold; color: {COLORS['navy']};")
+        lay.addWidget(brand)
+        lay.addWidget(developer_credit())
         title = QLabel("تسجيل الدخول"); title.setObjectName("title"); title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
         sub = QLabel("سجّل الدخول للمتابعة"); sub.setAlignment(Qt.AlignCenter)

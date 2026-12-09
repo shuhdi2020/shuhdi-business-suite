@@ -27,7 +27,7 @@ try:
     from PySide6.QtWidgets import QPrintPreviewDialog
 except ImportError:  # noqa: BLE001
     from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
-from ..config import BASE_CURRENCY, currency_decimals
+from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import collect_payment, customer_balance, supplier_balance, debt_statement
 from ..database import get_setting
 from .theme import fmt_money, fmt_amount, section_label, align_numbers, tidy_page, page_icon_button, fit_table
@@ -423,8 +423,8 @@ class _CustomerCard(QWidget):
         bal = customer_balance(self.con, pid)
         self.f_current.setText(f"{fmt_money(bal, self._cur())}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
         self.f_current.setStyleSheet(
-            "font-size: 18px; font-weight: bold; color: #C0392B; background: #FDECEA;" if bal < 0 else
-            "font-size: 18px; font-weight: bold; color: #1E8E5A; background: #E6F4EA;" if bal > 0 else
+            f"font-size: 18px; font-weight: bold; color: {COLORS['red']}; background: {COLORS['red_bg']};" if bal < 0 else
+            f"font-size: 18px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']};" if bal > 0 else
             "font-size: 18px; font-weight: bold;")
         self.f_credit_limit.setValue(row["credit_limit"] or 0)
         self.f_phone.setText(row["phone"] or "")
@@ -630,8 +630,8 @@ class _CustomerCard(QWidget):
         bal = customer_balance(self.con, self.current_id)
         self.balance_label.setText(
             f"الرصيد الحالي: {fmt_money(bal, self._cur())}  ({'مدين لنا' if bal < 0 else 'دائن' if bal > 0 else 'متوازن'})")
-        self.balance_label.setStyleSheet("color: #C0392B;" if bal < 0 else
-                                         "color: #1E8E5A;" if bal > 0 else "")
+        self.balance_label.setStyleSheet(f"color: {COLORS['red']};" if bal < 0 else
+                                         f"color: {COLORS['green']};" if bal > 0 else "")
         align_numbers(self.stmt, (2, 3))
         fit_table(self.stmt, 1)
 

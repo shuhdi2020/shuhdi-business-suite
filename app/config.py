@@ -10,8 +10,8 @@
 import os, sys
 from pathlib import Path
 
-APP_NAME = ""          # بدون اسم تجاري — يُتفق عليه لاحقاً
-APP_NAME_AR = ""       # بدون اسم تجاري — يُتفق عليه لاحقاً
+APP_NAME = "Tajer"       # الاسم التجاري (قرار المؤسس 2026-12-09)
+APP_NAME_AR = "التاجر"    # الاسم التجاري بالعربية
 TAGLINE = ""
 DEVELOPER = ""
 BASE_CURRENCY = "SDG"
@@ -52,17 +52,22 @@ VERSION = "1.0.0"
 # للأزرار والشبكات، رمادي فاتح لخلفيات النوافذ والجداول، أبيض للحقول،
 # ذهبي لعناوين الشاشة الرئيسية، أحمر للأرصدة السالبة، أخضر للموجبة/القبول.
 COLORS = {
-    "navy": "#0A2A5E", "navy_light": "#1F5FA8", "royal": "#1F5FA8",
-    "royal_dark": "#174A7C", "royal_light": "#2A6FC0",
-    "gold": "#C9A227", "gold_light": "#E3C565",
-    "white": "#FFFFFF", "light_grey": "#EDEFF2", "grey": "#C5CDD5",
-    "text": "#1A2733", "muted": "#5A6B7A",
-    "green": "#1E8E5A", "red": "#C0392B", "amber": "#B7791F",
-    "select_blue": "#BFD9F2", "header_blue": "#1F5FA8",
+    # هوية «التاجر» الفاخرة: كحلي ليلي + أزرق مخملي + شمبانيا، خلفية عاجية دافئة.
+    "navy": "#18233F", "navy_light": "#232F4D", "royal": "#536D9D",
+    "royal_dark": "#121A2E", "royal_light": "#7A8FB5",
+    "gold": "#D7B8A1", "gold_light": "#EAD9C8",
+    "white": "#FFFFFF", "light_grey": "#F5F0E9", "grey": "#E9ECF1",
+    "text": "#292D38", "muted": "#737D8F",
+    "green": "#1E9E6A", "red": "#D64545", "amber": "#E8A13D",
+    "green_bg": "#E6F1EB", "red_bg": "#FDECEC", "amber_bg": "#FBF1DE",
+    "select_blue": "#E8E5F0", "header_blue": "#18233F",
+    "lavender": "#E8E5F0",
 }
 FONT_FAMILY = "Segoe UI"  # خط واضح؛ على لينكس يقع تلقائياً على بديل متاح
 
 def data_dir() -> Path:
+    # مجلد بيانات المستخدم — يبقى باسم TradingSystem عمداً حتى بعد تسمية
+    # البرنامج «التاجر»، لئلا تفقد النسخ المثبتة قاعدة بياناتها القديمة.
     if sys.platform.startswith("win"):
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
         return base / "TradingSystem"

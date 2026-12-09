@@ -1,6 +1,6 @@
 # ============================================================
-#  بناء TradingSystem — Windows فقط (PowerShell)
-#  يخرج الملف: dist\TradingSystem.exe
+#  بناء Tajer — Windows فقط (PowerShell)
+#  يخرج الملف: dist\Tajer.exe
 #  التشغيل من جذر المشروع:
 #      .\build_windows.ps1
 #  يتطلب Python 3.11+ واتصال إنترنت لتثبيت الاعتماديات أول مرة فقط.
@@ -47,5 +47,5 @@ Write-Host "[3/3] بناء EXE (قد يستغرق بضع دقائق)..."
 python -m PyInstaller delphi.spec --noconfirm --clean
 
 Write-Host ""
-Write-Host "[تم] الملف التنفيذي: dist\TradingSystem.exe"
-Write-Host "بيانات المستخدم تُحفظ في `$env:APPDATA\TradingSystem\data.db (خارج EXE)."
+Write-Host "[تم] الملف التنفيذي: dist\Tajer.exe"
+Write-Host "بيانات المستخدم تُحفظ في `$env:APPDATA\Tajer\data.db (خارج EXE)."

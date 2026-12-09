@@ -442,5 +442,153 @@ class BusinessLogicTestCase(unittest.TestCase):
         self.assertIn(number, html)
 
 
+class ItemCardTestCase(unittest.TestCase):
+    """بطاقة الصنف (مطابقة الفيديو): أسعار متعددة + شركة + نكهات بباركودات + ترحيل قواعد قديمة."""
+
+    def setUp(self):
+        self.con = init_db(":memory:")
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_product_multi_prices_and_company(self):
+        pid = s.create_product(
+            self.con, "عصير مانجو 1لتر", barcode="1001", company="شركة النيل",
+            purchase_price=5, sale_price=5.5, dozen_price=60, pack_price=30,
+            pack_qty=12, wholesale_price=5.2, qty=48, reorder_level=10)
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(row["company"], "شركة النيل")
+        self.assertEqual(row["dozen_price"], 60)
+        self.assertEqual(row["pack_price"], 30)
+        self.assertEqual(row["pack_qty"], 12)
+        self.assertEqual(row["wholesale_price"], 5.2)
+
+    def test_update_product_keeps_qty(self):
+        pid = s.create_product(self.con, "سكر", qty=20)
+        s.update_product(self.con, pid, sale_price=200, company="شركة السكر")
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(row["sale_price"], 200)
+        self.assertEqual(row["company"], "شركة السكر")
+        self.assertEqual(row["qty"], 20)  # الكمية لا تتغير من بطاقة الصنف
+
+    def test_flavors_crud_and_barcode_lookup(self):
+        pid = s.create_product(self.con, "عصير", barcode="2001", sale_price=10, qty=5)
+        f1 = s.add_flavor(self.con, pid, "مانجو", "20011")
+        f2 = s.add_flavor(self.con, pid, "فراولة", "20012")
+        self.assertEqual(len(s.list_flavors(self.con, pid)), 2)
+        # مسح باركود الصنف نفسه
+        self.assertEqual(s.find_product_by_barcode(self.con, "2001")["id"], pid)
+        # مسح باركود نكهة يجد الصنف
+        found = s.find_product_by_barcode(self.con, "20012")
+        self.assertIsNotNone(found)
+        self.assertEqual(found["id"], pid)
+        self.assertIsNone(s.find_product_by_barcode(self.con, "99999"))
+        s.delete_flavor(self.con, f1)
+        self.assertEqual(len(s.list_flavors(self.con, pid)), 1)
+        self.assertEqual(s.list_flavors(self.con, pid)[0]["id"], f2)
+
+    def test_migrate_adds_product_columns_to_old_db(self):
+        import sqlite3
+        from app.database import _migrate
+        con = sqlite3.connect(":memory:")
+        con.row_factory = sqlite3.Row
+        # قاعدة قديمة: جدول products بلا الأعمدة الجديدة، وبلا جدول نكهات.
+        con.execute("""CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            barcode TEXT UNIQUE, category_id INTEGER, unit TEXT DEFAULT 'قطعة',
+            purchase_price REAL DEFAULT 0, sale_price REAL DEFAULT 0, avg_cost REAL DEFAULT 0,
+            qty REAL DEFAULT 0, reorder_level REAL DEFAULT 0, warehouse_id INTEGER DEFAULT 1,
+            active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))""")
+        con.execute("CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+        con.execute("CREATE TABLE currencies(code TEXT, name TEXT, is_base INTEGER)")
+        con.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO settings VALUES('base_currency','SDG')")
+        _migrate(con)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+        for col in ("pack_qty", "dozen_price", "pack_price", "wholesale_price", "company"):
+            self.assertIn(col, cols)
+        self.assertIsNotNone(con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='product_flavors'").fetchone())
+        con.close()
+
+
+class CashAndBanksTestCase(unittest.TestCase):
+    """التحويل للبنك/الشركات + المقبوضات بالبطاقة + ملخص الصندوق (مطابقة الفيديو)."""
+
+    def setUp(self):
+        self.con = init_db(":memory:")
+        self.con.execute("UPDATE cashboxes SET balance=1000 WHERE id=1")
+        self.con.commit()
+
+    def tearDown(self):
+        self.con.close()
+
+    def _product(self, qty=10, purchase_price=100, sale_price=150):
+        return s.create_product(self.con, "صنف أ", purchase_price=purchase_price,
+                                sale_price=sale_price, qty=qty)
+
+    def test_transfer_to_bank_moves_money_and_journal(self):
+        bank = s.create_bank(self.con, "مصرف الجمهورية", "بنك")
+        s.transfer_to_bank(self.con, 1, bank, 400, note="تحويل")
+        cb = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
+        bk = self.con.execute("SELECT balance FROM banks WHERE id=?", (bank,)).fetchone()[0]
+        self.assertEqual(cb, 600)
+        self.assertEqual(bk, 400)
+        # قيد متوازن: مدين 1020 دائن 1000
+        rows = self.con.execute(
+            """SELECT a.code, l.debit, l.credit FROM journal_lines l
+               JOIN journal_entries e ON e.id=l.entry_id
+               JOIN chart_of_accounts a ON a.id=l.account_id
+               WHERE e.ref_type='transfer_bank'""").fetchall()
+        self.assertEqual(sum(r["debit"] for r in rows), sum(r["credit"] for r in rows))
+        self.assertEqual(sum(r["debit"] for r in rows), 400)
+
+    def test_card_sale_splits_cash_and_bank(self):
+        pid = self._product()
+        bank = s.create_bank(self.con, "شركة معاملات", "شركة")
+        inv_id, _num, total, _cogs = s.create_sale(
+            self.con, None, [(pid, 2, 150)], paid=100, card_paid=200, bank_id=bank)
+        self.assertEqual(total, 300)
+        cb = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
+        bk = self.con.execute("SELECT balance FROM banks WHERE id=?", (bank,)).fetchone()[0]
+        self.assertEqual(cb, 1100)  # النقدي فقط يدخل الصندوق
+        self.assertEqual(bk, 200)   # البطاقة تذهب للبنك
+        inv = self.con.execute("SELECT paid, remaining, payment_type FROM sales_invoices WHERE id=?",
+                               (inv_id,)).fetchone()
+        self.assertEqual(inv["paid"], 300)
+        self.assertEqual(inv["remaining"], 0)
+        self.assertEqual(inv["payment_type"], "mixed")
+
+    def test_card_sale_without_bank_rejected(self):
+        pid = self._product()
+        with self.assertRaises(ValueError):
+            s.create_sale(self.con, None, [(pid, 1, 150)], paid=0, card_paid=150, bank_id=None)
+
+    def test_cashbox_summary(self):
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        pid = self._product()
+        bank = s.create_bank(self.con, "مصرف الجمهورية", "بنك")
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=100, card_paid=200, bank_id=bank)
+        summ = s.cashbox_summary(self.con, today, today)
+        self.assertEqual(summ["cash_in"], 100)
+        self.assertEqual(summ["card_in"], 200)
+        self.assertEqual(summ["net"], 300)
+
+    def test_settlement_plain_numbers(self):
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        d = s.settlement(self.con, today, today)
+        self.assertEqual(d["sales"], 300)
+        self.assertEqual(d["cogs"], 200)
+        self.assertEqual(d["gross_profit"], 100)
+        self.assertEqual(d["net_profit"], 100)
+        self.assertEqual(d["stock_value"], 800)  # 8 قطع متبقية × 100
+        self.assertEqual(d["cash"], 1300)  # رصيد الصندوق الأولي 1000 + بيع 300
+        self.assertEqual(d["own_now"], 1300 + 800)  # نقد 1300 + بضاعة 800
+        self.assertEqual(d["after_debts"], d["own_now"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

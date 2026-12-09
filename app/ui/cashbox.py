@@ -22,7 +22,7 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, align_numbers, fit_table
+    from .theme import has_perm, align_numbers, fit_table, stat_card
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -40,16 +40,21 @@ except ImportError:
     def fit_table(table, stretch_col=None):
         pass
 
+    def stat_card(title, value, subtitle=""):
+        return None, None
+
 try:
     from ..config import COLORS, BASE_CURRENCY, currency_decimals
     from ..database import init_db, get_setting
     from ..services import (create_voucher, add_expense, add_revenue,
-                            transfer_cashbox, open_shift, close_shift)
+                            transfer_cashbox, transfer_to_bank, create_bank,
+                            list_banks, cashbox_summary, open_shift, close_shift)
 except ImportError:
     from app.config import COLORS, BASE_CURRENCY, currency_decimals
     from app.database import init_db, get_setting
     from app.services import (create_voucher, add_expense, add_revenue,
-                              transfer_cashbox, open_shift, close_shift)
+                              transfer_cashbox, transfer_to_bank, create_bank,
+                              list_banks, cashbox_summary, open_shift, close_shift)
 
 
 def _cur(con):
@@ -118,10 +123,29 @@ class CashboxWidget(QWidget):
         # ---- تبويب الصناديق والحركات ----
         tab1 = QWidget()
         l1 = QVBoxLayout(tab1)
+        # ملخص اليوم (مثل ملخص الفيديو): مقبوضات نقدية / بطاقة / صادر / صافي — بالألوان.
+        from datetime import date as _date
+        _today = _date.today().isoformat()
+        summ = cashbox_summary(self.con, _today, _today)
+        cur0 = _cur(self.con)
+        srow = QHBoxLayout()
+        self._summ_vals = {}
+        for key, label, color in (("cash_in", "مقبوضات نقدية اليوم", COLORS["green"]),
+                                  ("card_in", "مقبوضات بطاقة اليوم", COLORS["green"]),
+                                  ("cash_out", "صادر اليوم", COLORS["red"]),
+                                  ("net", "صافي اليوم", COLORS["green"] if summ["net"] >= 0 else COLORS["red"])):
+            card, val = stat_card(label, _fmt(summ[key], cur0) + " " + cur0)
+            val.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {color};")
+            self._summ_vals[key] = val
+            srow.addWidget(card)
+        l1.addLayout(srow)
         bar = QHBoxLayout()
         self.add_box_btn = QPushButton("إضافة صندوق")
         self.add_box_btn.clicked.connect(self._on_add_cashbox)
         bar.addWidget(self.add_box_btn)
+        self.add_bank_btn = QPushButton("إضافة بنك/شركة")
+        self.add_bank_btn.clicked.connect(self._on_add_bank)
+        bar.addWidget(self.add_bank_btn)
         bar.addStretch()
         l1.addLayout(bar)
         self.boxes_table = QTableWidget()
@@ -130,6 +154,12 @@ class CashboxWidget(QWidget):
         self.boxes_table.setHorizontalHeaderLabels(["الصندوق", "العملة", "الرصيد الافتتاحي", "الرصيد الحالي"])
         self.boxes_table.itemSelectionChanged.connect(self._load_movements)
         l1.addWidget(self.boxes_table)
+        l1.addWidget(QLabel("البنوك والشركات:"))
+        self.banks_table = QTableWidget()
+        self.banks_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.banks_table.setColumnCount(3)
+        self.banks_table.setHorizontalHeaderLabels(["الاسم", "النوع", "الرصيد"])
+        l1.addWidget(self.banks_table)
         l1.addWidget(QLabel("حركات الصندوق المحدد:"))
         self.moves_table = QTableWidget()
         self.moves_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -154,7 +184,8 @@ class CashboxWidget(QWidget):
         self.revenue_btn = QPushButton("إيراد تشغيلي")
         self.revenue_btn.clicked.connect(self._on_revenue)
         bar2.addWidget(self.revenue_btn)
-        self.transfer_btn = QPushButton("تحويل بين صندوقين")
+        self.transfer_btn = QPushButton("تحويل")
+        self.transfer_btn.setToolTip("تحويل بين صندوقين أو إلى بنك/شركة")
         self.transfer_btn.clicked.connect(self._on_transfer)
         bar2.addWidget(self.transfer_btn)
         bar2.addStretch()
@@ -206,6 +237,13 @@ class CashboxWidget(QWidget):
 
     def refresh(self):
         cur = _cur(self.con)
+        from datetime import date as _date
+        _today = _date.today().isoformat()
+        summ = cashbox_summary(self.con, _today, _today)
+        for key, val in self._summ_vals.items():
+            val.setText(_fmt(summ[key], cur) + " " + cur)
+        self._summ_vals["net"].setStyleSheet(
+            f"font-size: 18px; font-weight: bold; color: {COLORS['green'] if summ['net'] >= 0 else COLORS['red']};")
         boxes = self.con.execute("SELECT * FROM cashboxes ORDER BY id").fetchall()
         self.boxes_table.setRowCount(len(boxes))
         for i, b in enumerate(boxes):
@@ -214,6 +252,13 @@ class CashboxWidget(QWidget):
                 self.boxes_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.boxes_table, 0)
         align_numbers(self.boxes_table, (2, 3))
+        banks = list_banks(self.con)
+        self.banks_table.setRowCount(len(banks))
+        for i, b in enumerate(banks):
+            for j, v in enumerate([b["name"], b["kind"], _fmt(b["balance"], cur)]):
+                self.banks_table.setItem(i, j, QTableWidgetItem(str(v)))
+        fit_table(self.banks_table, 0)
+        align_numbers(self.banks_table, (2,))
         vouchers = self.con.execute("SELECT * FROM vouchers ORDER BY id DESC LIMIT 200").fetchall()
         self.vouchers_table.setRowCount(len(vouchers))
         for i, v in enumerate(vouchers):
@@ -259,6 +304,31 @@ class CashboxWidget(QWidget):
         align_numbers(self.moves_table, (3,))
 
     # ---------- عمليات ----------
+    def _on_add_bank(self):
+        if not self._need_perm("cash.manage"):
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("إضافة بنك/شركة")
+        form = QFormLayout(dlg)
+        name = QLineEdit()
+        name.setPlaceholderText("مثال: مصرف الجمهورية")
+        kind = QComboBox()
+        kind.addItems(["بنك", "شركة"])
+        form.addRow("الاسم:", name)
+        form.addRow("النوع:", kind)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        form.addWidget(buttons)
+        if dlg.exec() != QDialog.Accepted or not name.text().strip():
+            return
+        try:
+            create_bank(self.con, name.text().strip(), kind.currentText())
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذّرت الإضافة: {exc}")
+            return
+        self.refresh()
+
     def _on_add_cashbox(self):
         if not self._need_perm("cash.manage"):
             return
@@ -326,36 +396,60 @@ class CashboxWidget(QWidget):
         if not self._need_perm("cash.transfer"):
             return
         dlg = QDialog(self)
-        dlg.setWindowTitle("تحويل بين صندوقين")
+        dlg.setWindowTitle("تحويل")
         form = QFormLayout(dlg)
         from_box = QComboBox()
-        to_box = QComboBox()
         for row in self.con.execute("SELECT id, name FROM cashboxes ORDER BY id"):
             from_box.addItem(row["name"], row["id"])
+        dest_kind = QComboBox()
+        dest_kind.addItems(["إلى صندوق", "إلى بنك/شركة"])
+        to_box = QComboBox()
+        to_bank = QComboBox()
+        for row in self.con.execute("SELECT id, name FROM cashboxes ORDER BY id"):
             to_box.addItem(row["name"], row["id"])
+        for b in list_banks(self.con):
+            to_bank.addItem(f"{b['name']} ({b['kind']})", b["id"])
         if to_box.count() > 1:
             to_box.setCurrentIndex(1)
+
+        def _switch():
+            is_bank = dest_kind.currentIndex() == 1
+            to_box.setVisible(not is_bank)
+            to_bank.setVisible(is_bank)
+
+        dest_kind.currentIndexChanged.connect(_switch)
         amount = QDoubleSpinBox()
         amount.setRange(0.01, 10_000_000_000)
         amount.setDecimals(currency_decimals(_cur(self.con)))
         note = QLineEdit()
         form.addRow("من صندوق:", from_box)
+        form.addRow("التحويل:", dest_kind)
         form.addRow("إلى صندوق:", to_box)
+        form.addRow("إلى بنك/شركة:", to_bank)
         form.addRow(f"المبلغ ({_cur(self.con)}):", amount)
         form.addRow("ملاحظة:", note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         form.addWidget(buttons)
+        _switch()
         if dlg.exec() != QDialog.Accepted:
             return
         try:
-            transfer_cashbox(self.con, from_box.currentData(), to_box.currentData(),
-                             amount.value(), self._uid(), note.text().strip())
+            if dest_kind.currentIndex() == 1:
+                if not to_bank.currentData():
+                    QMessageBox.warning(self, "تنبيه", "أضف بنكاً أو شركة أولاً من زر «إضافة بنك/شركة».")
+                    return
+                transfer_to_bank(self.con, from_box.currentData(), to_bank.currentData(),
+                                 amount.value(), self._uid(), note.text().strip())
+                QMessageBox.information(self, "تحويل", "تم التحويل إلى البنك/الشركة.")
+            else:
+                transfer_cashbox(self.con, from_box.currentData(), to_box.currentData(),
+                                 amount.value(), self._uid(), note.text().strip())
+                QMessageBox.information(self, "تحويل", "تم التحويل بين الصندوقين.")
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "خطأ", f"تعذّر التحويل: {exc}")
             return
-        QMessageBox.information(self, "تحويل", "تم التحويل بين الصندوقين.")
         self.refresh()
 
     def _on_open_shift(self):

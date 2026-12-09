@@ -1,11 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
-r"""PyInstaller spec — نظام التجارة والمحاسبة (Windows فقط).
+r"""PyInstaller spec — نظام التاجر للتجارة والمحاسبة (Windows فقط).
 يُشغَّل من جذر المشروع على Windows:
     build_windows.bat
     أو: python -m PyInstaller delphi.spec --noconfirm --clean
-الناتج: dist\TradingSystem.exe (ملف واحد، واجهة رسومية بلا نافذة طرفية).
+الناتج: dist\Tajer.exe (ملف واحد، واجهة رسومية بلا نافذة طرفية).
 ملاحظة: لا يُبنى هذا الملف على Linux/macOS — EXE ويندوز يُبنى على Windows فقط.
-بدون اسم تجاري وبدون شعار وبدون أيقونة مخصصة.
+الاسم التجاري: التاجر (Tajer) — بلا شعار بعد (الشعار يُركَّب لاحقاً).
 """
 from pathlib import Path
 
@@ -45,7 +45,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name="TradingSystem",
+    name="Tajer",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -58,5 +58,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,              # بدون أيقونة مخصصة — بدون شعار
+    icon=None,              # بدون أيقونة مخصصة — بدون شعار بعد
 )

@@ -25,12 +25,58 @@ def create_user(con, username, password, full_name, role, must_change=0):
                 (username, hash_pw(password), full_name, role, must_change))
     return cur.lastrowid
 
-def create_product(con, name, barcode=None, category_id=None, unit="قطعة", purchase_price=0, sale_price=0, qty=0, reorder_level=0):
+def create_product(con, name, barcode=None, category_id=None, unit="قطعة", purchase_price=0, sale_price=0, qty=0, reorder_level=0,
+                   pack_qty=0, dozen_price=0, pack_price=0, wholesale_price=0, company=""):
     cur = con.cursor()
-    cur.execute("""INSERT INTO products(name,barcode,category_id,unit,purchase_price,sale_price,avg_cost,qty,reorder_level)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (name, barcode, category_id, unit, purchase_price, sale_price, purchase_price, qty, reorder_level))
+    cur.execute("""INSERT INTO products(name,barcode,category_id,unit,purchase_price,sale_price,avg_cost,qty,reorder_level,
+                   pack_qty,dozen_price,pack_price,wholesale_price,company)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (name, barcode, category_id, unit, purchase_price, sale_price, purchase_price, qty, reorder_level,
+                 pack_qty, dozen_price, pack_price, wholesale_price, company or ""))
     return cur.lastrowid
+
+_PRODUCT_FIELDS = {"name", "barcode", "category_id", "unit", "purchase_price", "sale_price",
+                   "reorder_level", "pack_qty", "dozen_price", "pack_price",
+                   "wholesale_price", "company"}
+
+def update_product(con, product_id, **fields):
+    """تحديث حقول تعريف الصنف فقط (الكمية لا تتغير هنا؛ حركتها عبر الفواتير والجرد)."""
+    sets = {k: v for k, v in fields.items() if k in _PRODUCT_FIELDS}
+    if not sets:
+        return
+    sets["barcode"] = sets.get("barcode") or None
+    cols = ", ".join(f"{k}=?" for k in sets)
+    con.execute(f"UPDATE products SET {cols} WHERE id=?", (*sets.values(), product_id))
+    con.commit()
+
+def add_flavor(con, product_id, name, barcode=None):
+    """نكهة/نوع فرعي للصنف بباركودها الخاص (مثل نكهات العصير في نظام دلفي)."""
+    cur = con.cursor()
+    cur.execute("INSERT INTO product_flavors(product_id,name,barcode) VALUES(?,?,?)",
+                (product_id, name.strip(), (barcode or "").strip() or None))
+    con.commit()
+    return cur.lastrowid
+
+def list_flavors(con, product_id):
+    return [dict(r) for r in con.execute(
+        "SELECT id, name, barcode FROM product_flavors WHERE product_id=? ORDER BY id", (product_id,)).fetchall()]
+
+def delete_flavor(con, flavor_id):
+    con.execute("DELETE FROM product_flavors WHERE id=?", (flavor_id,))
+    con.commit()
+
+def find_product_by_barcode(con, code):
+    """إيجاد الصنف بباركوده أو بباركود إحدى نكهاته (لمسح الباركود في نقطة البيع)."""
+    row = con.execute(
+        "SELECT id, name, barcode, sale_price, qty, avg_cost, unit FROM products WHERE active=1 AND barcode=?",
+        (code,)).fetchone()
+    if row:
+        return dict(row)
+    row = con.execute(
+        """SELECT p.id, p.name, p.barcode, p.sale_price, p.qty, p.avg_cost, p.unit
+           FROM product_flavors f JOIN products p ON p.id=f.product_id
+           WHERE p.active=1 AND f.barcode=?""", (code,)).fetchone()
+    return dict(row) if row else None
 
 def _apply_stock(con, product_id, qty_change, cost, ref_type, ref_id, user_id):
     """تحديث الكمية + المتوسط المرجح عند الشراء فقط (qty_change>0 وسعر شراء)."""
@@ -82,20 +128,29 @@ def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", curren
     con.commit(); return inv_id, number, total
 
 def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency=BASE_CURRENCY, exchange_rate=1.0,
-                discount=0, cashbox_id=1, user_id=None, allow_credit=True, number=None):
+                discount=0, cashbox_id=1, user_id=None, allow_credit=True, number=None,
+                card_paid=0, bank_id=None):
     """lines: [(product_id, qty, price)] — البيع الآجل مسموح فقط إن allow_credit.
     يخصم المخزون، ويحسب COGS بالمتوسط المرجح وقت البيع (مخزّن في السطر ولا يتغير لاحقاً).
-    number: رقم فاتورة مخصص (مثل ترقيم نقطة البيع 97000001)؛ إن لم يُعطَ يُولَّد تلقائياً."""
+    number: رقم فاتورة مخصص (مثل ترقيم نقطة البيع 97000001)؛ إن لم يُعطَ يُولَّد تلقائياً.
+    paid = المدفوع نقداً، card_paid = المدفوع بالبطاقة (يذهب إلى البنك المختار، لا إلى الصندوق)."""
     if not lines: raise ValueError("فاتورة البيع فارغة")
     subtotal = round(sum(q * p for _, q, p in lines), 3)
     total = round(subtotal - discount, 3)
-    if paid < 0 or paid > total: raise ValueError("المدفوع غير صحيح")
-    if paid < total and not allow_credit: raise ValueError("البيع الآجل غير مسموح لهذا المستخدم")
+    if paid < 0 or card_paid < 0 or paid + card_paid > total: raise ValueError("المدفوع غير صحيح")
+    if card_paid and not bank_id: raise ValueError("اختر البنك للمدفوع بالبطاقة")
+    if paid + card_paid < total and not allow_credit: raise ValueError("البيع الآجل غير مسموح لهذا المستخدم")
+    total_paid = round(paid + card_paid, 3)
+    remaining = round(total - total_paid, 3)
+    if total_paid >= total:
+        payment_type = "card" if card_paid and not paid else ("mixed" if card_paid else "cash")
+    else:
+        payment_type = "credit"
     number = number or next_number(con, "sales_invoices", "SAL")
     cur = con.cursor()
     cur.execute("""INSERT INTO sales_invoices(number,customer_id,subtotal,discount,total,paid,remaining,
                    payment_type,currency,exchange_rate,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (number, customer_id, subtotal, discount, total, paid, round(total - paid, 3), payment_type, currency, exchange_rate, user_id))
+                (number, customer_id, subtotal, discount, total, total_paid, remaining, payment_type, currency, exchange_rate, user_id))
     inv_id = cur.lastrowid
     cogs = 0.0
     for pid, qty, price in lines:
@@ -105,11 +160,17 @@ def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency=B
         cur.execute("INSERT INTO sales_lines(invoice_id,product_id,name,qty,price,cost,total) VALUES(?,?,?,?,?,?,?)",
                     (inv_id, pid, p["name"], qty, price, cost, round(qty * price, 3)))
         _apply_stock(con, pid, -qty, cost, "sale", inv_id, user_id)
-    # قيد المبيعات: مدين صندوق/عملاء، دائن مبيعات؛ وقيد التكلفة: مدين COGS دائن مخزون
-    if paid: post_journal(con, f"فاتورة بيع {number} — نقدي", [("1000", paid, 0), ("1100", round(total - paid, 3), 0), ("4000", 0, total)], ref_type="sale", ref_id=inv_id, user_id=user_id)
-    else: post_journal(con, f"فاتورة بيع {number} — آجل", [("1100", total, 0), ("4000", 0, total)], ref_type="sale", ref_id=inv_id, user_id=user_id)
+    # قيد المبيعات: مدين صندوق (نقدي) / بنك (بطاقة) / عملاء (المتبقي)، دائن مبيعات؛
+    # وقيد التكلفة: مدين COGS دائن مخزون
+    entries = []
+    if paid: entries.append(("1000", paid, 0))
+    if card_paid: entries.append(("1020", card_paid, 0))
+    if remaining: entries.append(("1100", remaining, 0))
+    entries.append(("4000", 0, total))
+    post_journal(con, f"فاتورة بيع {number}", entries, ref_type="sale", ref_id=inv_id, user_id=user_id)
     if cogs: post_journal(con, f"تكلفة بضاعة فاتورة {number}", [("5000", cogs, 0), ("1200", 0, cogs)], ref_type="sale_cogs", ref_id=inv_id, user_id=user_id)
     if paid: _cashbox(con, cashbox_id, paid, "in", "sale", inv_id, user_id)
+    if card_paid: _bank_move(con, bank_id, card_paid, "in", "card", "sale", inv_id, user_id)
     audit(con, user_id, "create", "sales_invoices", inv_id, number)
     con.commit(); return inv_id, number, total, cogs
 
@@ -277,6 +338,26 @@ def dashboard(con, start, end):
         "stock_value": q("SELECT SUM(qty*avg_cost) FROM products WHERE active=1"),
     }
 
+def settlement(con, start, end):
+    """تصفية مبسطة بلغة واضحة (لأي شخص، حتى بلا خلفية محاسبية): رأس المال، الربح،
+    قيمة البضاعة، النقدية، ما لك وما عليك — صفحة واحدة قابلة للطباعة."""
+    d = dashboard(con, start, end)
+    q = lambda sql, p=(): con.execute(sql, p).fetchone()[0] or 0
+    capital = q("""SELECT SUM(l.credit - l.debit) FROM journal_lines l
+                   JOIN chart_of_accounts a ON a.id=l.account_id WHERE a.code='3000'""")
+    banks = q("SELECT SUM(balance) FROM banks")
+    gross = round(d["sales_today"] - d["cogs"], 3)
+    net = round(gross - d["expenses"], 3)
+    own_now = round(d["cash"] + banks + d["stock_value"] + d["customers_debt"], 3)
+    return {
+        "capital": capital,
+        "sales": d["sales_today"], "cogs": d["cogs"], "gross_profit": gross,
+        "expenses": d["expenses"], "net_profit": net,
+        "stock_value": d["stock_value"], "cash": d["cash"], "banks": banks,
+        "customers_debt": d["customers_debt"], "suppliers_due": d["suppliers_due"],
+        "own_now": own_now, "after_debts": round(own_now - d["suppliers_due"], 3),
+    }
+
 def profit(con, start, end):
     d = dashboard(con, start, end)
     d["gross_profit"] = round(d["sales_today"] - d["cogs"], 3)
@@ -313,6 +394,58 @@ def add_revenue(con, title, amount, category="أخرى", cashbox_id=1, user_id=N
     _cashbox(con, cashbox_id, amount, "in", "revenue", rid, user_id)
     audit(con, user_id, "create", "revenues", rid, title)
     con.commit(); return rid
+
+def create_bank(con, name, kind="بنك"):
+    """بنك أو شركة (مثل مصرف الجمهورية أو شركة معاملات) — وجهة للتحويل وللمقبوضات بالبطاقة."""
+    cur = con.cursor()
+    cur.execute("INSERT INTO banks(name,kind) VALUES(?,?)", (name.strip(), kind))
+    con.commit()
+    return cur.lastrowid
+
+def list_banks(con):
+    return [dict(r) for r in con.execute("SELECT * FROM banks ORDER BY id").fetchall()]
+
+def _bank_move(con, bank_id, amount, direction, kind, ref_type, ref_id, user_id, note=""):
+    row = con.execute("SELECT balance FROM banks WHERE id=?", (bank_id,)).fetchone()
+    if not row:
+        raise ValueError("البنك/الشركة غير موجود")
+    new_bal = row["balance"] + (amount if direction == "in" else -amount)
+    if new_bal < -0.005:
+        raise ValueError("رصيد البنك/الشركة غير كافٍ")
+    con.execute("UPDATE banks SET balance=? WHERE id=?", (round(new_bal, 3), bank_id))
+    con.execute("""INSERT INTO bank_movements(bank_id,direction,kind,amount,ref_type,ref_id,note,user_id)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (bank_id, direction, kind, amount, ref_type, ref_id, note, user_id))
+
+def transfer_to_bank(con, from_cashbox_id, bank_id, amount, user_id=None, note=""):
+    """تحويل من صندوق إلى بنك/شركة (كما في نظام دلفي): نقد يخرج من الصندوق
+    ويدخل رصيد البنك، بقيد محاسبي: مدين البنوك (1020) دائن الصندوق (1000)."""
+    if amount <= 0:
+        raise ValueError("المبلغ يجب أن يكون أكبر من صفر")
+    if not con.execute("SELECT 1 FROM banks WHERE id=?", (bank_id,)).fetchone():
+        raise ValueError("البنك/الشركة غير موجود")
+    _cashbox(con, from_cashbox_id, amount, "out", "transfer_bank", None, user_id)
+    _bank_move(con, bank_id, amount, "in", "transfer", None, None, user_id, note)
+    post_journal(con, f"تحويل إلى بنك/شركة {note}",
+                 [("1020", amount, 0), ("1000", 0, amount)],
+                 ref_type="transfer_bank", ref_id=None, user_id=user_id)
+    audit(con, user_id, "create", "bank_movements", None,
+          f"تحويل {amount} من صندوق {from_cashbox_id} إلى بنك {bank_id}: {note}")
+    con.commit()
+
+def cashbox_summary(con, start, end):
+    """ملخص الصندوق لفترة (مثل ملخص الفيديو): مقبوضات نقدية، مقبوضات بطاقة، صادر، والصافي."""
+    cash_in = con.execute(
+        "SELECT COALESCE(SUM(amount),0) t FROM cash_movements WHERE direction='in' AND date(date) BETWEEN ? AND ?",
+        (start, end)).fetchone()["t"]
+    cash_out = con.execute(
+        "SELECT COALESCE(SUM(amount),0) t FROM cash_movements WHERE direction='out' AND date(date) BETWEEN ? AND ?",
+        (start, end)).fetchone()["t"]
+    card_in = con.execute(
+        "SELECT COALESCE(SUM(amount),0) t FROM bank_movements WHERE direction='in' AND kind='card' AND date(date) BETWEEN ? AND ?",
+        (start, end)).fetchone()["t"]
+    return {"cash_in": cash_in, "card_in": card_in, "cash_out": cash_out,
+            "net": round(cash_in + card_in - cash_out, 3)}
 
 def transfer_cashbox(con, from_id, to_id, amount, user_id=None, note=""):
     """تحويل بين صندوقين: حركة خارجة من المصدر وواردة إلى الهدف (نفس الحساب 1000 فلا قيد محاسبي

@@ -78,16 +78,16 @@ def fmt_qty(value):
 
 
 def apply_theme(app):
-    """ستايل Qt موحد على نمط الفيديو: شريط علوي أزرق داكن جداً #0A2A5E،
-    أزرار وشبكات أزرق ملكي #1F5FA8، خلفيات رمادي فاتح، حقول بيضاء بحد رمادي،
-    رأس جدول أزرق، صف محدد أزرق فاتح، خط Tahoma/Segoe UI."""
+    """ستايل Qt موحد بهوية «التاجر» الفاخرة: كحلي ليلي + أزرق مخملي + شمبانيا،
+    خلفية عاجية دافئة، خط Segoe UI (مع بدائل عربية حديثة إن وُجدت)،
+    تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
     c = COLORS
     app.setStyleSheet(f"""
-    QWidget {{ font-family: "Tahoma", "{FONT_FAMILY}", sans-serif; font-size: 13px; color: {c['text']}; background: {c['light_grey']}; }}
+    QWidget {{ font-family: "{FONT_FAMILY}", "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Tahoma", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
-    QMenuBar {{ background: {c['navy']}; color: white; font-size: 12px; font-weight: bold; padding: 2px 4px; }}
+    QMenuBar {{ background: {c['navy']}; color: white; font-size: 14px; font-weight: bold; padding: 2px 4px; }}
     QMenuBar::item {{ background: transparent; color: white; padding: 5px 8px; }}
     QMenuBar::item:selected {{ background: {c['royal']}; }}
     QMenuBar::item:pressed {{ background: {c['royal_dark']}; }}
@@ -95,34 +95,34 @@ def apply_theme(app):
     QMenu::item {{ padding: 6px 28px 6px 12px; }}
     QMenu::item:selected {{ background: {c['royal']}; color: white; }}
     QToolBar {{ background: {c['navy']}; border-bottom: 1px solid {c['royal_dark']}; spacing: 4px; padding: 4px; }}
-    QToolButton {{ background: white; color: {c['royal_dark']}; border: 1px solid #AEB8C2; border-radius: 3px; font-weight: bold; font-size: 11px; min-width: 80px; min-height: 56px; padding: 4px 6px; }}
+    QToolButton {{ background: white; color: {c['royal_dark']}; border: 1px solid #AEB8C2; border-radius: 3px; font-weight: bold; font-size: 13px; min-width: 80px; min-height: 64px; padding: 4px 6px; }}
     QToolButton:hover {{ background: {c['select_blue']}; }}
     QToolButton:pressed {{ background: {c['royal']}; color: white; }}
-    QStatusBar {{ background: {c['light_grey']}; color: {c['muted']}; border-top: 1px solid {c['grey']}; font-size: 12px; }}
-    QPushButton {{ background: {c['royal']}; color: white; border: 1px solid {c['royal_dark']}; border-radius: 3px; padding: 7px 16px; min-height: 30px; min-width: 90px; font-weight: bold; }}
+    QStatusBar {{ background: {c['light_grey']}; color: {c['muted']}; border-top: 1px solid {c['grey']}; font-size: 13px; }}
+    QPushButton {{ background: {c['royal']}; color: white; border: 1px solid {c['royal_dark']}; border-radius: 3px; padding: 7px 16px; min-height: 34px; min-width: 90px; font-weight: bold; }}
     QPushButton:hover {{ background: {c['royal_light']}; }}
     QPushButton:pressed {{ background: {c['royal_dark']}; }}
     QPushButton:disabled {{ background: #B9C4CE; border-color: #AEB8C2; color: #6B7A88; }}
-    QPushButton#gold {{ background: {c['green']}; border-color: #14663F; }}
+    QPushButton#gold {{ background: {c['green']}; border-color: #157347; }}
     QPushButton#gold:hover {{ background: #27A468; }}
     QPushButton#danger {{ background: {c['red']}; border-color: #922B21; }}
     QPushButton#danger:hover {{ background: #D35446; }}
     QPushButton#ghost {{ background: white; color: {c['royal_dark']}; border: 1px solid {c['royal']}; }}
     QPushButton#ghost:hover {{ background: {c['select_blue']}; }}
     QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit, QTextEdit {{
-        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 28px; }}
+        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 32px; }}
     QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border: 2px solid {c['royal']}; }}
     QLineEdit:read-only {{ background: {c['light_grey']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
-    QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #F7F9FB; }}
+    QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #FBF8F3; }}
     QTableWidget::item:selected {{ background: {c['select_blue']}; color: {c['text']}; }}
-    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 13px; }}
+    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 15px; }}
     QHeaderView::section:horizontal {{ border-left: 1px solid {c['royal_dark']}; }}
-    QLabel#title {{ font-size: 20px; font-weight: bold; color: {c['navy']}; }}
-    QLabel#section {{ font-size: 14px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
-    QLabel#cardValue {{ font-size: 20px; font-weight: bold; color: {c['navy']}; }}
+    QLabel#title {{ font-size: 22px; font-weight: bold; color: {c['navy']}; }}
+    QLabel#section {{ font-size: 16px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
+    QLabel#cardValue {{ font-size: 24px; font-weight: bold; color: {c['navy']}; }}
     QLabel#bigBalance {{ font-size: 26px; font-weight: bold; }}
-    QLabel#cardLabel {{ font-size: 12px; color: {c['muted']}; }}
+    QLabel#cardLabel {{ font-size: 14px; color: {c['muted']}; }}
     QFrame#card {{ background: white; border: 1px solid {c['grey']}; border-radius: 4px; }}
     QGroupBox {{ background: white; border: 1px solid #9AA7B4; border-radius: 3px; margin-top: 12px; font-weight: bold; color: {c['royal_dark']}; }}
     QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top right; padding: 2px 10px; color: {c['royal_dark']}; }}
@@ -196,17 +196,17 @@ def tidy_page(page, hmargin=10, vmargin=8, spacing=8):
 
 
 # ---------- أيقونات مرسومة برمجياً (لا توجد ملفات صور في المشروع) ----------
-# كل زر شريط في الفيديو له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
+# كل زر شريط له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
 # حتى تعمل في الـ EXE دون ملفات خارجية. الألوان من لوحة المشروع نفسها (لا قيم جديدة).
 _ICON_COLORS = {
-    "cube": "#1F5FA8", "cart": "#1E8E5A", "receipt": "#B7791F", "register": "#1F5FA8",
-    "import": "#0E7490", "person": "#1F5FA8", "banknote": "#1E8E5A", "building": "#0A2A5E",
-    "employee": "#B7791F", "coins": "#C0392B", "chart": "#1F5FA8", "document": "#5A6B7A",
-    "plus": "#1E8E5A", "pencil": "#1F5FA8", "disk": "#1F5FA8", "trash": "#C0392B",
-    "first": "#1F5FA8", "last": "#1F5FA8", "undo": "#B7791F", "gear": "#5A6B7A",
-    "search": "#1F5FA8", "refresh": "#1E8E5A", "clock": "#B7791F", "tag": "#1F5FA8",
-    "dots": "#5A6B7A", "printer": "#1F5FA8", "idcard": "#1F5FA8", "check": "#1E8E5A",
-    "close": "#C0392B",
+    "cube": "#536D9D", "cart": "#1E9E6A", "receipt": "#A67C52", "register": "#536D9D",
+    "import": "#7A8FB5", "person": "#536D9D", "banknote": "#1E9E6A", "building": "#18233F",
+    "employee": "#A67C52", "coins": "#D64545", "chart": "#536D9D", "document": "#737D8F",
+    "plus": "#1E9E6A", "pencil": "#536D9D", "disk": "#536D9D", "trash": "#D64545",
+    "first": "#536D9D", "last": "#536D9D", "undo": "#A67C52", "gear": "#737D8F",
+    "search": "#536D9D", "refresh": "#1E9E6A", "clock": "#A67C52", "tag": "#536D9D",
+    "dots": "#737D8F", "printer": "#536D9D", "idcard": "#536D9D", "check": "#1E9E6A",
+    "close": "#D64545",
 }
 
 
@@ -382,6 +382,20 @@ def _draw_glyph(p, kind, r, c):
     elif kind == "close":
         line(x + 8, y + 8, x + w - 8, y + h - 8, c, 5)
         line(x + w - 8, y + 8, x + 8, y + h - 8, c, 5)
+    elif kind == "whatsapp":
+        # فقاعة واتساب خضراء + سماعة بيضاء (قوس سميك + طرفان)
+        import math
+        ell(x + 1, y + 1, w - 2, h - 2, "#25D366")
+        r = min(w, h) * 0.30
+        p.setPen(QPen(QColor("white"), max(3, int(min(w, h) * 0.14)), Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 135 * 16, 180 * 16)
+        p.setPen(Qt.NoPen)
+        d = max(4, int(min(w, h) * 0.14))
+        for ang in (135, 315):
+            ex = cx + r * math.cos(math.radians(ang))
+            ey = cy - r * math.sin(math.radians(ang))
+            ell(ex - d / 2, ey - d / 2, d, d, "white")
     else:
         ell(x + 6, y + 6, w - 12, h - 12, c)
 
@@ -401,8 +415,41 @@ def toolbar_icon(kind, color=None, size=40):
     return QIcon(px)
 
 
+SUPPORT_PHONE = "0928251520"
+SUPPORT_WHATSAPP = "https://wa.me/249928251520"
+
+
+def developer_credit():
+    """بيانات المصمم: سطر الاسم + صف واتساب الدعم (أيقونة + رقم رابط يفتح واتساب)."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+    from PySide6.QtCore import Qt, QSize
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(4)
+    name = QLabel("تطوير وتصميم: شُهدي حيدر")
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
+    v.addWidget(name)
+    row = QWidget()
+    h = QHBoxLayout(row)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(6)
+    h.setAlignment(Qt.AlignCenter)
+    icon = QLabel()
+    icon.setPixmap(toolbar_icon("whatsapp", size=22).pixmap(QSize(22, 22)))
+    h.addWidget(icon)
+    text = QLabel(f'الدعم الفني عبر واتساب: <a href="{SUPPORT_WHATSAPP}" '
+                  f'style="color:#1E9E6A; font-weight:bold;">{SUPPORT_PHONE}</a>')
+    text.setOpenExternalLinks(True)
+    text.setStyleSheet(f"font-size: 14px; color: {COLORS['muted']};")
+    h.addWidget(text)
+    v.addWidget(row)
+    return box
+
+
 def page_icon_button(label, kind, slot):
-    """زر أدوات صفحة على نمط الفيديو: أيقونة بيضاء فوق التسمية والاختصار، خلفية ملكية."""
+    """زر أدوات صفحة: أيقونة بيضاء فوق التسمية والاختصار، خلفية تركوازية."""
     from PySide6.QtWidgets import QToolButton
     from PySide6.QtCore import QSize, Qt
     b = QToolButton()
@@ -410,13 +457,12 @@ def page_icon_button(label, kind, slot):
     b.setIcon(toolbar_icon(kind, color="white", size=32))
     b.setIconSize(QSize(26, 26))
     b.setText(label)
-    b.setMinimumSize(80, 56)
+    b.setMinimumSize(88, 62)
     b.setStyleSheet(
-        "QToolButton { background: #1F5FA8; color: white; border: 1px solid #174A7C; "
-        "border-radius: 3px; font-weight: bold; font-size: 10px; min-width: 78px; "
-        "min-height: 54px; padding: 3px 4px; }"
-        "QToolButton:hover { background: #2A6FC0; }"
-        "QToolButton:pressed { background: #174A7C; }"
+        f"QToolButton {{ background: {COLORS['royal']}; color: white; border: 1px solid {COLORS['royal_dark']}; "
+        "border-radius: 3px; font-weight: bold; font-size: 12px; min-width: 86px; "
+        f"min-height: 60px; padding: 3px 4px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
+        f"QToolButton:pressed {{ background: {COLORS['royal_dark']}; }} "
         "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
     b.clicked.connect(slot)
     return b

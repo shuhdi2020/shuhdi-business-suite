@@ -7,10 +7,10 @@ print_html تستخدم QPrinter و QPrintPreviewDialog للمعاينة قبل 
 import html as _html
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, APP_NAME_AR
     from ..database import get_setting
 except ImportError:  # استيراد مباشر أثناء الاختبار
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, APP_NAME_AR
     from app.database import get_setting
 
 def _fmt(value, currency=BASE_CURRENCY):
@@ -52,7 +52,7 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
     store_name = get_setting(con, "store_name", "")
     footer = get_setting(con, "receipt_footer", "شكراً لتعاملكم معنا")
     currency = inv.get("currency") or BASE_CURRENCY
-    top_tag = ""  # لا شعار — حسب الاتفاق مع المستخدم
+    top_tag = f'<div style="font-size:20px;font-weight:bold;color:#18233F">{APP_NAME_AR}</div>'
     title = "فاتورة بيع" if kind == "sale" else "فاتورة شراء"
     width = "80mm" if size == "thermal" else "190mm"
     font = "12px" if size == "thermal" else "14px"
@@ -82,7 +82,7 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
                         f"<td>{_fmt(inv.get('expenses'), currency)}</td></tr>")
     return f"""<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <style>
-  body {{ font-family: 'Segoe UI', Tahoma, sans-serif; font-size: {font}; color: #1A2733; margin: 0; }}
+  body {{ font-family: 'Segoe UI', Tahoma, sans-serif; font-size: {font}; color: #292D38; margin: 0; }}
   .page {{ width: {width}; margin: 0 auto; padding: 4mm; }}
   .center {{ text-align: center; }} h1 {{ font-size: 18px; margin: 4px 0; }}
   h2 {{ font-size: 15px; margin: 6px 0; border-bottom: 1px solid #0B2C4A; padding-bottom: 2px; }}
@@ -123,8 +123,8 @@ def table_html(title, headers, rows, period="", totals=None, currency=BASE_CURRE
         totals_html = "<p><strong>" + " | ".join(
             f"{_esc(k)}: {_esc(v)}" for k, v in totals.items()) + "</strong></p>"
     return f"""<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<style>body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:13px;color:#1A2733;margin:0}}
-.page{{width:190mm;margin:0 auto;padding:5mm}}h1{{font-size:17px;margin:4px 0}}
+<style>body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:14px;color:#292D38;margin:0}}
+.page{{width:190mm;margin:0 auto;padding:5mm}}h1{{font-size:19px;margin:4px 0}}
 table{{width:100%;border-collapse:collapse;margin:8px 0}}th,td{{border:1px solid #999;padding:4px 6px;text-align:right}}
 th{{background:#0B2C4A;color:#fff}}</style></head><body><div class="page">
 <h1>{_esc(title)}</h1><p>الفترة: {_esc(period or '—')}</p>
