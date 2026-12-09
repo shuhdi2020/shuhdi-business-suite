@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
+from shiboken6 import delete as _delete_cpp
 from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
 from ..database import get_setting, set_setting
@@ -327,10 +328,15 @@ class POSPage(QWidget):
         self._render_lines()
 
     def _load_quick_grid(self):
+        # حذف فوري لا مؤجل: deleteLater يترك الأزرار القديمة أبناءً
+        # ظاهرين فوق مكانهم (فوق الأزرار الجديدة نفسها) حتى تعود دورة
+        # الأحداث؛ فكل إعادة بناء كانت تكدّس زراً مكرراً فوق سابقه،
+        # ويتكاثر مع كل تبديل صفحة. الحذف الفوري يبقي زراً واحداً
+        # لكل صنف في كل لحظة.
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget():
-                item.widget().deleteLater()
+                _delete_cpp(item.widget())
         rows = self.con.execute(
             "SELECT id, name, barcode, sale_price, qty, pack_qty, pack_price FROM products WHERE active=1 ORDER BY id LIMIT 32").fetchall()
         for i, r in enumerate(rows):

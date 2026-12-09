@@ -440,6 +440,36 @@ class ScreensSmokeTestCase(unittest.TestCase):
             finally:
                 dlg.close()
 
+    # -- 15ح. شبكة الأصناف السريعة: زر واحد لكل صنف مهما أعيد بناؤها —
+    # (انحدار: إعادة البناء كانت تستخدم deleteLater فيترك الأزرار
+    # القديمة مكدسة فوق الجديدة في نفس المكان، زر إضافي مع كل تبديل
+    # صفحة؛ الحذف الآن فوري في _load_quick_grid)
+    def test_quick_grid_no_duplicate_buttons_on_rebuild(self):
+        from PySide6.QtWidgets import QPushButton
+        from app.ui.main_window import MainWindow
+        win = MainWindow(self.con, dict(ADMIN))
+        win.resize(1024, 768)
+        win.show_page("نقطة بيع")
+        pos = win.pages["نقطة بيع"]
+        win.show()
+        self.app.processEvents()
+        pid2 = s.create_product(self.con, "سكر", barcode="3001",
+                                purchase_price=4000, sale_price=500, qty=100,
+                                pack_qty=12, pack_price=5000)
+        for _ in range(3):
+            pos._load_quick_grid()
+            self.app.processEvents()
+        win.show_page("الشاشة الرئيسية")
+        self.app.processEvents()
+        win.show_page("نقطة بيع")
+        self.app.processEvents()
+        for name in ("صابون سائل", "سكر"):
+            btns = [b for b in pos.findChildren(QPushButton)
+                    if name in b.text() and b.isVisible()]
+            self.assertEqual(len(btns), 1,
+                             f"زر مكرر للصنف «{name}»: {len(btns)} أزرار")
+        win.close()
+
     # -- 15و. أزرار المعالج في المنتصف تماماً في كل صفحة وعرض —
     # (انحدار: تخطيط أزرار QWizard فيه فاصل مرن في البداية فقط فكانت
     # مجموعة الأزرار متكتلة في اليسار — مركزها 222 في نافذة 760
