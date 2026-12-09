@@ -123,8 +123,8 @@ def table_html(title, headers, rows, period="", totals=None, currency=BASE_CURRE
         totals_html = "<p><strong>" + " | ".join(
             f"{_esc(k)}: {_esc(v)}" for k, v in totals.items()) + "</strong></p>"
     return f"""<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<style>body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:13px;color:#1A2733;margin:0}}
-.page{{width:190mm;margin:0 auto;padding:5mm}}h1{{font-size:17px;margin:4px 0}}
+<style>body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:14px;color:#1A2733;margin:0}}
+.page{{width:190mm;margin:0 auto;padding:5mm}}h1{{font-size:19px;margin:4px 0}}
 table{{width:100%;border-collapse:collapse;margin:8px 0}}th,td{{border:1px solid #999;padding:4px 6px;text-align:right}}
 th{{background:#0B2C4A;color:#fff}}</style></head><body><div class="page">
 <h1>{_esc(title)}</h1><p>الفترة: {_esc(period or '—')}</p>

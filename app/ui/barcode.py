@@ -59,8 +59,8 @@ def barcode_label_html(name, code, price_text=""):
     """ملصق باركود واحد: الاسم + صورة الباركود + الرقم + السعر."""
     img = barcode_png_base64(code)
     return f"""<div style="text-align:center;font-family:sans-serif">
-      <div style="font-size:14px;font-weight:bold">{name}</div>
+      <div style="font-size:16px;font-weight:bold">{name}</div>
       <img src="data:image/png;base64,{img}" style="margin:4px 0"/>
-      <div style="font-size:13px;letter-spacing:2px">{code}</div>
-      <div style="font-size:13px">{price_text}</div>
+      <div style="font-size:15px;letter-spacing:2px">{code}</div>
+      <div style="font-size:15px">{price_text}</div>
     </div>"""

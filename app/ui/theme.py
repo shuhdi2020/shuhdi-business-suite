@@ -82,11 +82,11 @@ def apply_theme(app):
     خط Segoe UI، تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
     c = COLORS
     app.setStyleSheet(f"""
-    QWidget {{ font-family: "{FONT_FAMILY}", "Tahoma", sans-serif; font-size: 13px; color: {c['text']}; background: {c['light_grey']}; }}
+    QWidget {{ font-family: "{FONT_FAMILY}", "Tahoma", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
-    QMenuBar {{ background: {c['navy']}; color: white; font-size: 12px; font-weight: bold; padding: 2px 4px; }}
+    QMenuBar {{ background: {c['navy']}; color: white; font-size: 14px; font-weight: bold; padding: 2px 4px; }}
     QMenuBar::item {{ background: transparent; color: white; padding: 5px 8px; }}
     QMenuBar::item:selected {{ background: {c['royal']}; }}
     QMenuBar::item:pressed {{ background: {c['royal_dark']}; }}
@@ -94,11 +94,11 @@ def apply_theme(app):
     QMenu::item {{ padding: 6px 28px 6px 12px; }}
     QMenu::item:selected {{ background: {c['royal']}; color: white; }}
     QToolBar {{ background: {c['navy']}; border-bottom: 1px solid {c['royal_dark']}; spacing: 4px; padding: 4px; }}
-    QToolButton {{ background: white; color: {c['royal_dark']}; border: 1px solid #AEB8C2; border-radius: 3px; font-weight: bold; font-size: 11px; min-width: 80px; min-height: 56px; padding: 4px 6px; }}
+    QToolButton {{ background: white; color: {c['royal_dark']}; border: 1px solid #AEB8C2; border-radius: 3px; font-weight: bold; font-size: 13px; min-width: 80px; min-height: 64px; padding: 4px 6px; }}
     QToolButton:hover {{ background: {c['select_blue']}; }}
     QToolButton:pressed {{ background: {c['royal']}; color: white; }}
-    QStatusBar {{ background: {c['light_grey']}; color: {c['muted']}; border-top: 1px solid {c['grey']}; font-size: 12px; }}
-    QPushButton {{ background: {c['royal']}; color: white; border: 1px solid {c['royal_dark']}; border-radius: 3px; padding: 7px 16px; min-height: 30px; min-width: 90px; font-weight: bold; }}
+    QStatusBar {{ background: {c['light_grey']}; color: {c['muted']}; border-top: 1px solid {c['grey']}; font-size: 13px; }}
+    QPushButton {{ background: {c['royal']}; color: white; border: 1px solid {c['royal_dark']}; border-radius: 3px; padding: 7px 16px; min-height: 34px; min-width: 90px; font-weight: bold; }}
     QPushButton:hover {{ background: {c['royal_light']}; }}
     QPushButton:pressed {{ background: {c['royal_dark']}; }}
     QPushButton:disabled {{ background: #B9C4CE; border-color: #AEB8C2; color: #6B7A88; }}
@@ -109,19 +109,19 @@ def apply_theme(app):
     QPushButton#ghost {{ background: white; color: {c['royal_dark']}; border: 1px solid {c['royal']}; }}
     QPushButton#ghost:hover {{ background: {c['select_blue']}; }}
     QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit, QTextEdit {{
-        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 28px; }}
+        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 32px; }}
     QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border: 2px solid {c['royal']}; }}
     QLineEdit:read-only {{ background: {c['light_grey']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
     QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #F7F9FB; }}
     QTableWidget::item:selected {{ background: {c['select_blue']}; color: {c['text']}; }}
-    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 13px; }}
+    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 15px; }}
     QHeaderView::section:horizontal {{ border-left: 1px solid {c['royal_dark']}; }}
-    QLabel#title {{ font-size: 20px; font-weight: bold; color: {c['navy']}; }}
-    QLabel#section {{ font-size: 14px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
-    QLabel#cardValue {{ font-size: 20px; font-weight: bold; color: {c['navy']}; }}
+    QLabel#title {{ font-size: 22px; font-weight: bold; color: {c['navy']}; }}
+    QLabel#section {{ font-size: 16px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
+    QLabel#cardValue {{ font-size: 24px; font-weight: bold; color: {c['navy']}; }}
     QLabel#bigBalance {{ font-size: 26px; font-weight: bold; }}
-    QLabel#cardLabel {{ font-size: 12px; color: {c['muted']}; }}
+    QLabel#cardLabel {{ font-size: 14px; color: {c['muted']}; }}
     QFrame#card {{ background: white; border: 1px solid {c['grey']}; border-radius: 4px; }}
     QGroupBox {{ background: white; border: 1px solid #9AA7B4; border-radius: 3px; margin-top: 12px; font-weight: bold; color: {c['royal_dark']}; }}
     QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top right; padding: 2px 10px; color: {c['royal_dark']}; }}
@@ -409,11 +409,11 @@ def page_icon_button(label, kind, slot):
     b.setIcon(toolbar_icon(kind, color="white", size=32))
     b.setIconSize(QSize(26, 26))
     b.setText(label)
-    b.setMinimumSize(80, 56)
+    b.setMinimumSize(88, 62)
     b.setStyleSheet(
         f"QToolButton {{ background: {COLORS['royal']}; color: white; border: 1px solid {COLORS['royal_dark']}; "
-        "border-radius: 3px; font-weight: bold; font-size: 10px; min-width: 78px; "
-        f"min-height: 54px; padding: 3px 4px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
+        "border-radius: 3px; font-weight: bold; font-size: 12px; min-width: 86px; "
+        f"min-height: 60px; padding: 3px 4px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
         f"QToolButton:pressed {{ background: {COLORS['royal_dark']}; }} "
         "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
     b.clicked.connect(slot)

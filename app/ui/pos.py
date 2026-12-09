@@ -108,25 +108,27 @@ class POSPage(QWidget):
         lay.setSpacing(8)
         title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
 
-        # شريط أدوات دلفي — صف أيقونات واحد (أيقونة + تسمية + اختصار) كما في الفيديو
+        # شريط أدوات نقطة البيع — صف أيقونات واحد: تسمية قصيرة على الزر،
+        # والتسمية الكاملة + الاختصار في التلميح (حتى لا يُقصّ النص بخط كبير).
         self._tb_btns = {}
         tb = QHBoxLayout()
-        for label, slot, kind in [
-            ("ف جديدة  F8", self._new_invoice, "plus"),
-            ("ع الحساب  Ctrl+Q", self._on_account, "person"),
-            ("فواتير معلقة  F9", self._held_dialog, "clock"),
-            ("تعديل السعر  F2", self._edit_price, "tag"),
-            ("تعديل كمية  F3", self._edit_qty, "pencil"),
-            ("إدخال الكمية  F6", self._edit_qty, "dots"),
-            ("حذف صنف  F12", self._delete_line, "trash"),
-            ("تحديث  Ctrl+R", self.refresh, "refresh"),
-            ("الطباعات  F11", self._reprint_last, "document"),
-            ("البطاقة  F10", self._show_customer_card, "idcard"),
-            ("ترحيل فاتورة  F5", self._confirm, "check"),
-            ("طباعة  F1", self._reprint_last, "printer"),
+        for short, full, slot, kind in [
+            ("جديدة", "فاتورة جديدة — F8", self._new_invoice, "plus"),
+            ("على الحساب", "بيع على الحساب — Ctrl+Q", self._on_account, "person"),
+            ("معلقة", "فواتير معلقة — F9", self._held_dialog, "clock"),
+            ("السعر", "تعديل السعر — F2", self._edit_price, "tag"),
+            ("الكمية", "تعديل الكمية — F3", self._edit_qty, "pencil"),
+            ("إدخال", "إدخال الكمية — F6", self._edit_qty, "dots"),
+            ("حذف", "حذف الصنف — F12", self._delete_line, "trash"),
+            ("تحديث", "تحديث — Ctrl+R", self.refresh, "refresh"),
+            ("إعادة طباعة", "إعادة طباعة — F11", self._reprint_last, "document"),
+            ("البطاقة", "بطاقة العميل — F10", self._show_customer_card, "idcard"),
+            ("ترحيل", "ترحيل الفاتورة — F5", self._confirm, "check"),
+            ("طباعة", "طباعة — F1", self._reprint_last, "printer"),
         ]:
-            b = page_icon_button(label, kind, slot)
-            self._tb_btns[label] = b
+            b = page_icon_button(short, kind, slot)
+            b.setToolTip(full)
+            self._tb_btns[short] = b
             tb.addWidget(b)
         tb.addStretch()
         lay.addLayout(tb)
@@ -193,23 +195,23 @@ class POSPage(QWidget):
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
         self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
-        self.total_big.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 6px; border-radius: 3px;")
+        self.total_big.setStyleSheet(f"font-size: 32px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 8px; border-radius: 3px;")
         totals.addWidget(self.total_big)
         self.paid = QDoubleSpinBox()
         self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur())); self.paid.setPrefix("المدفوع نقداً: ")
-        self.paid.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
+        self.paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
         self.card_paid = QDoubleSpinBox()
         self.card_paid.setRange(0, 10**9); self.card_paid.setDecimals(currency_decimals(self._cur())); self.card_paid.setPrefix("المدفوع بطاقة: ")
-        self.card_paid.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['royal']}; background: #E6F4F4; border: 2px solid {COLORS['royal']};")
+        self.card_paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['royal']}; background: #E6F4F4; border: 2px solid {COLORS['royal']};")
         self.card_paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.card_paid)
         self.bank_combo = QComboBox()
         self.bank_combo.setPlaceholderText("بنك البطاقة…")
         totals.addWidget(self.bank_combo)
         self.remain_label = QLabel("المتبقي: 0.00 SDG")
-        self.remain_label.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
+        self.remain_label.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
         quick = QHBoxLayout()
         # أزرار الدفع السريع نسبية للإجمالي: المبلغ الدقيق + التقريب لأعلى
