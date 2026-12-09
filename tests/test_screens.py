@@ -362,6 +362,84 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertIn("6,000.00", pos.total_big.text())
         win.close()
 
+    # -- 15ج. بطاقة الصنف: الكمية للقراءة فقط عند التعديل — لأن
+    # update_product لا يحفظ الكمية أصلاً (حركتها عبر الفواتير والجرد)،
+    # فخانة قابلة للتعديل هنا كانت توهم المستخدم أن تعديلها يغيّر المخزون.
+    def test_product_card_qty_readonly_on_edit(self):
+        from app.ui.inventory import ProductDialog
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        dlg = ProductDialog(self.con, dict(row))
+        self.assertTrue(dlg.qty.isReadOnly())
+        self.assertEqual(dlg.qty.value(), 10)
+        dlg.close()
+        # وعند الإضافة تبقى قابلة للتعديل (رصيد افتتاحي)
+        dlg2 = ProductDialog(self.con, None)
+        self.assertFalse(dlg2.qty.isReadOnly())
+        dlg2.close()
+
+    # -- 15د. الجرد: إدخال كمية فعلية غير صالحة لا يمسح مسودة باقي الأصناف —
+    # (انحدار: إعادة تحميل الصفحة كانت تعيد كل المسودة للكمية الدفترية)
+    def test_counts_invalid_input_keeps_draft(self):
+        from app.ui.counts import CountsWidget
+        from app import services as s
+        pid2 = s.create_product(self.con, "سكر", barcode="3001",
+                                purchase_price=4000, sale_price=500, qty=100,
+                                pack_qty=12, pack_price=5000)
+        cid, _num = s.create_inventory_count(self.con, "يومي", [self.pid, pid2],
+                                             ADMIN["id"])
+        w = CountsWidget(self.con, dict(ADMIN))
+        w.current_count_id = cid
+        w._load_lines(cid)
+        row_of = {ln["product_id"]: i for i, ln in enumerate(w._lines)}
+        r_soap, r_sugar = row_of[self.pid], row_of[pid2]
+        # أدخل كمية فعلية صحيحة للصابون (دفترية 10)
+        w.lines_table.item(r_soap, 2).setText("9")
+        w._on_actual_edited(r_soap, 2)
+        self.assertEqual(w._actuals[self.pid], 9)
+        # ثم أدخل قيمة غير صالحة للسكر (دفترية 100)
+        w.lines_table.item(r_sugar, 2).setText("abc")
+        w._on_actual_edited(r_sugar, 2)
+        # مسودة الصابون محفوظة، وخانة السكر عادت لقيمتها السابقة
+        self.assertEqual(w._actuals[self.pid], 9)
+        self.assertEqual(w.lines_table.item(r_sugar, 2).text(), "100.0")
+        w.close()
+
+    # -- 15هـ. النوافذ المنبثقة: حجم الفتح لا يقل عن الحد الأدنى لمحتواها —
+    # (انحدار v1.0.6: نافذة «حول» 250px بينما محتواها يحتاج 286px،
+    # فسُحق سطرا «تطوير وتصميم» و«الدعم الفني» فوق بعضهما حتى صارا
+    # غير مقروءين؛ ونافذة تغيير كلمة المرور 380px بينما صفوفها تحتاج 413px)
+    def test_dialogs_open_at_or_above_content_minimum(self):
+        from app.ui.main_window import AboutDialog
+        from app.ui.login import LoginDialog, ChangePasswordDialog
+        from app.ui.parties import ReportDialog
+        cases = [
+            ("حول", AboutDialog(None, self.con)),
+            ("الدخول", LoginDialog(self.con)),
+            ("تغيير كلمة المرور", ChangePasswordDialog(self.con, {"id": 1})),
+            ("تقرير", ReportDialog(None, "تقرير", ["أ", "ب"], [["1", "2"]])),
+        ]
+        for name, dlg in cases:
+            try:
+                need = dlg.layout().totalMinimumSize()
+                self.assertGreaterEqual(
+                    dlg.size().height(), need.height(),
+                    f"نافذة {name}: ارتفاع الفتح {dlg.size().height()} أقل من الحد الأدنى {need.height()}")
+                self.assertGreaterEqual(
+                    dlg.size().width(), need.width(),
+                    f"نافذة {name}: عرض الفتح {dlg.size().width()} أقل من الحد الأدنى {need.width()}")
+                # الحد الأدنى الصريح (إن وُضع) يجب ألا يقل عن المحتوى؛
+                # ومن لا حدَّ له تفرض Qt حدَّ التخطيط تلقائياً.
+                if dlg.minimumSize().height() > 0:
+                    self.assertGreaterEqual(
+                        dlg.minimumSize().height(), need.height(),
+                        f"نافذة {name}: الحد الأدنى للارتفاع أقل من المحتوى")
+                if dlg.minimumSize().width() > 0:
+                    self.assertGreaterEqual(
+                        dlg.minimumSize().width(), need.width(),
+                        f"نافذة {name}: الحد الأدنى للعرض أقل من المحتوى")
+            finally:
+                dlg.close()
+
     # -- 16. الدخول بـ Enter: الاسم → كلمة المرور → فتح البرنامج بلا فأرة --
     def test_login_enter_chain(self):
         from app.ui.login import LoginDialog

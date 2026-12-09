@@ -27,7 +27,7 @@ try:
     from PySide6.QtWidgets import QPrintPreviewDialog
 except ImportError:  # noqa: BLE001
     from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
-from ..config import COLORS, BASE_CURRENCY, currency_decimals
+from ..config import COLORS, BASE_CURRENCY, currency_decimals, payment_method_name
 from ..services import collect_payment, customer_balance, supplier_balance, debt_statement
 from ..database import get_setting
 from .theme import (fmt_money, fmt_amount, section_label, align_numbers, tidy_page,
@@ -743,7 +743,7 @@ class _CustomerCard(QWidget):
                ORDER BY p.date DESC, p.id DESC LIMIT 50""").fetchall()
         total = sum(r["amount"] for r in rows)
         self._show_report("آخر استلامات نقدية", ["التاريخ", "العميل", "المبلغ", "الطريقة"],
-                          [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
+                          [[r[0], r[1], fmt_money(r[2], self._cur()), payment_method_name(r[3])] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
     def _profits_by_customer(self):
         start, end = self._period()

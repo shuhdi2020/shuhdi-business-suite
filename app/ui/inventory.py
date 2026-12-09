@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from ..services import create_product, update_product, add_flavor, list_flavors, delete_flavor
-from ..config import BASE_CURRENCY, currency_decimals, COLORS
+from ..config import BASE_CURRENCY, currency_decimals, COLORS, stock_ref_name
 from ..database import get_setting
 from .theme import fmt_money, section_label, align_numbers, fit_table, chain_enter, input_text, msg_error, msg_warn
 from .barcode import barcode_label_html
@@ -108,6 +108,12 @@ class ProductDialog(QDialog):
         self.qty = QDoubleSpinBox()
         self.qty.setRange(0, 10 ** 9)
         self.qty.setValue(p.get("qty") or 0)
+        if product:
+            # الكمية لا تُحفظ من بطاقة الصنف عند التعديل (حركتها عبر
+            # الفواتير والجرد فقط) — فتُعرض للقراءة فقط حتى لا يظن
+            # المستخدم أن تعديلها هنا يغيّر المخزون.
+            self.qty.setReadOnly(True)
+            self.qty.setToolTip("الكمية الحالية — تتغير عبر فواتير الشراء والبيع والجرد فقط")
         self.reorder = QDoubleSpinBox()
         self.reorder.setRange(0, 10 ** 9)
         self.reorder.setValue(p.get("reorder_level") or 0)
@@ -439,7 +445,7 @@ class InventoryPage(QWidget):
             (pid,)).fetchall()
         self.mov.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["created_at"], r["ref_type"] or "", str(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
+            for j, v in enumerate([r["created_at"], stock_ref_name(r["ref_type"]), str(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
                 self.mov.setItem(i, j, QTableWidgetItem(str(v)))
         align_numbers(self.mov, (2, 3))
         fit_table(self.mov, 4)

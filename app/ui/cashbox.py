@@ -48,12 +48,12 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, cash_move_kind_name
     from ..database import init_db, get_setting
     from ..services import (create_voucher, add_expense, add_revenue,
                             transfer_cashbox, cashbox_summary, open_shift, close_shift)
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, cash_move_kind_name
     from app.database import init_db, get_setting
     from app.services import (create_voucher, add_expense, add_revenue,
                               transfer_cashbox, cashbox_summary, open_shift, close_shift)
@@ -287,7 +287,7 @@ class CashboxWidget(QWidget):
                WHERE m.cashbox_id=? ORDER BY m.id DESC LIMIT 200""", (cb_id,)).fetchall()
         self.moves_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, val in enumerate([r[0], "وارد" if r[1] == "in" else "صادر", r[2],
+            for j, val in enumerate([r[0], "وارد" if r[1] == "in" else "صادر", cash_move_kind_name(r[2]),
                                      _fmt(r[3], _cur(self.con)), r[4] or "", r[5]]):
                 self.moves_table.setItem(i, j, QTableWidgetItem(str(val)))
         fit_table(self.moves_table, 4)

@@ -150,6 +150,7 @@ class PurchasesPage(QWidget):
         self.hist.setMaximumHeight(200)
         lay.addWidget(self.hist)
         self.refresh()
+        self._recalc()  # الإجمالي/المتبقي بصيغة العملة من أول فتح — لا «0.000» بلا عملة
 
     def set_user(self, user):
         self.user = user

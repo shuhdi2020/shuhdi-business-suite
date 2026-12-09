@@ -119,7 +119,66 @@ def action_name(key):
 
 def entity_name(key):
     return ENTITY_NAMES.get(key or "", key or "")
-VERSION = "1.0.0"
+
+
+# أسماء عربية للمفاتيح الداخلية التي تظهر في الجداول والتقارير والفواتير —
+# المفتاح الداخلي يبقى لاتينياً في قاعدة البيانات (لئلا تنكسر البيانات
+# المثبتة)، والعرض في كل شاشة بالعربية فقط، بلا أي مصطلح إنجليزي ظاهر.
+PAYMENT_TYPE_NAMES = {
+    "cash": "نقدي", "credit": "آجل", "partial": "جزئي",
+}
+
+
+def payment_type_name(key):
+    return PAYMENT_TYPE_NAMES.get(key or "", key or "")
+
+
+CASH_MOVE_KIND_NAMES = {
+    "sale": "مبيعات", "purchase": "مشتريات", "sale_return": "مرتجع بيع",
+    "purchase_return": "مرتجع شراء", "payment": "دفعة", "voucher": "سند",
+    "expense": "مصروف", "revenue": "إيراد", "transfer": "تحويل",
+}
+
+
+def cash_move_kind_name(key):
+    return CASH_MOVE_KIND_NAMES.get(key or "", key or "")
+
+
+STOCK_REF_NAMES = {
+    "purchase": "مشتريات", "sale": "مبيعات", "sale_return": "مرتجع بيع",
+    "purchase_return": "مرتجع شراء", "inventory_count": "جرد",
+}
+
+
+def stock_ref_name(key):
+    return STOCK_REF_NAMES.get(key or "", key or "")
+
+
+COUNT_STATUS_NAMES = {"draft": "مسودة", "approved": "معتمد"}
+
+
+def count_status_name(key):
+    return COUNT_STATUS_NAMES.get(key or "", key or "")
+
+
+ACCOUNT_TYPE_NAMES = {
+    "asset": "أصل", "liability": "التزام", "equity": "حقوق ملكية",
+    "revenue": "إيراد", "expense": "مصروف",
+}
+
+
+def account_type_name(key):
+    return ACCOUNT_TYPE_NAMES.get(key or "", key or "")
+
+
+PAYMENT_METHOD_NAMES = {"cash": "نقدي"}
+
+
+def payment_method_name(key):
+    return PAYMENT_METHOD_NAMES.get(key or "", key or "")
+
+
+VERSION = "1.0.6"
 
 # الألوان — كما في شاشات الفيديو: أزرق داكن جداً للشرائط العلوية، أزرق ملكي
 # للأزرار والشبكات، رمادي فاتح لخلفيات النوافذ والجداول، أبيض للحقول،

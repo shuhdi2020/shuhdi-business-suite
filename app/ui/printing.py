@@ -8,10 +8,10 @@ import html as _html
 from datetime import datetime
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, currency_name, APP_NAME_AR
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, currency_name, APP_NAME_AR, payment_type_name
     from ..database import get_setting
 except ImportError:  # استيراد مباشر أثناء الاختبار
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, currency_name, APP_NAME_AR
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, currency_name, APP_NAME_AR, payment_type_name
     from app.database import get_setting
 
 def _fmt(value, currency=BASE_CURRENCY):
@@ -124,8 +124,7 @@ def invoice_html(con, invoice_id, kind="sale", size=None):
     if inv.get("exchange_rate") and float(inv["exchange_rate"]) != 1:
         rate_row = (f"<tr><td>سعر الصرف</td><td class=\"num\">{inv['exchange_rate']} "
                     f"({currency_short(currency)} مقابل {currency_short(BASE_CURRENCY)})</td></tr>")
-    payment_label = {"cash": "نقدي", "credit": "آجل"}.get(
-        inv.get("payment_type"), inv.get("payment_type") or "")
+    payment_label = payment_type_name(inv.get("payment_type"))
     expenses_row = ""
     if kind == "purchase":
         expenses_row = (f"<tr><td>مصروفات إضافية</td>"

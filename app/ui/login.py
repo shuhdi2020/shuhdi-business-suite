@@ -13,8 +13,10 @@ class ChangePasswordDialog(QDialog):
         super().__init__(parent)
         self.con, self.user = con, user
         self.setWindowTitle("تغيير كلمة المرور")
-        self.resize(380, 280)
-        self.setMinimumSize(340, 240)  # قابلة لتغيير الحجم — لا حجم ثابت
+        # العرض 450: الصفوف تحتاج 413 كحد أدنى (التسمية + خانة كلمة المرور)،
+        # و380 السابقة كانت أضيق من المحتوى فتضغط الخانات.
+        self.resize(450, 280)
+        self.setMinimumSize(420, 240)  # قابلة لتغيير الحجم — لا حجم ثابت
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("يجب تغيير كلمة المرور قبل الدخول (أول دخول أو إعادة تعيين)."))

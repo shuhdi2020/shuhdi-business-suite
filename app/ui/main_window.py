@@ -271,8 +271,10 @@ class AboutDialog(QDialog):
         self.con = con
         self.setWindowTitle("حول")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.resize(420, 250)
-        self.setMinimumSize(380, 220)  # قابلة لتغيير الحجم — لا حجم ثابت
+        # الارتفاع 320: المحتوى يحتاج 286 كحد أدنى (4 أسطر + شريط المصمم
+        # + زر الإغلاق)، و250 السابقة كانت تسحق سطري المصمم فوق بعضهما.
+        self.resize(420, 320)
+        self.setMinimumSize(380, 300)  # قابلة لتغيير الحجم — لا حجم ثابت
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("التاجر — نظام تجارة ومحاسبة — يعمل دون إنترنت."))
         lay.addWidget(QLabel(f"الإصدار: {VERSION}"))

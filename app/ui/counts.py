@@ -49,12 +49,12 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, count_status_name
     from ..database import init_db, get_setting
     from ..services import create_inventory_count, approve_inventory_count
     from .printing import table_html, print_html
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, count_status_name
     from app.database import init_db, get_setting
     from app.services import create_inventory_count, approve_inventory_count
     from app.ui.printing import table_html, print_html
@@ -229,7 +229,7 @@ class CountsWidget(QWidget):
         self.counts_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, v in enumerate([r["number"], r["kind"], r["start_date"] or "",
-                                   r["end_date"] or "", r["status"], r["creator"]]):
+                                   r["end_date"] or "", count_status_name(r["status"]), r["creator"]]):
                 self.counts_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.counts_table, 5)
         if self.current_count_id:
@@ -314,7 +314,13 @@ class CountsWidget(QWidget):
                 raise ValueError
         except ValueError:
             msg_warn(self, "الكمية", "الكمية الفعلية يجب أن تكون رقماً غير سالب.")
-            self._load_lines(self.current_count_id)
+            # تُستعاد الخانة المُعدَّلة وحدها فقط — لا إعادة تحميل الصفحة
+            # كلها، لأنها تمسح مسودة الكميات الفعلية المدخلة لباقي الأصناف.
+            ln = self._lines[row]
+            self.lines_table.blockSignals(True)
+            self.lines_table.setItem(row, col, QTableWidgetItem(
+                str(self._actuals.get(ln["product_id"], ln["book_qty"]))))
+            self.lines_table.blockSignals(False)
             return
         ln = self._lines[row]
         self._actuals[ln["product_id"]] = actual

@@ -34,14 +34,14 @@ except ImportError:
     def fit_table(table, stretch_col=None):
         pass
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
     from ..database import init_db, get_setting
     from ..services import profit, settlement
     from ..models.accounting import trial_balance
     from .printing import table_html, print_html
     from .dashboard import SummaryPanel
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
     from app.database import init_db, get_setting
     from app.services import profit, settlement
     from app.models.accounting import trial_balance
@@ -280,7 +280,7 @@ class ReportsWidget(QWidget):
             total = sum(r["total"] for r in rows)
             return (["رقم الفاتورة", "التاريخ", "العميل", "المجموع الفرعي", "الخصم",
                      "الإجمالي", "المدفوع", "المتبقي", "الدفع"],
-                    [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), r[8]]
+                    [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), payment_type_name(r[8])]
                      for r in rows],
                     {"عدد الفواتير": len(rows), "إجمالي المبيعات": f(total) + " " + currency_short(cur)})
         if key == "purchases":
@@ -309,7 +309,7 @@ class ReportsWidget(QWidget):
                         WHERE substr(m.created_at,1,10) BETWEEN ? AND ? ORDER BY m.created_at""",
                      (start, end))
             return (["التاريخ", "الصنف", "التغير", "التكلفة", "نوع المرجع", "رقم المرجع"],
-                    [[r[0], r[1], r[2], f(r[3]), r[4] or "", r[5] or ""] for r in rows],
+                    [[r[0], r[1], r[2], f(r[3]), stock_ref_name(r[4]), r[5] or ""] for r in rows],
                     {"عدد الحركات": len(rows)})
         if key == "counts":
             rows = q("""SELECT c.number, c.kind, c.start_date, c.end_date, c.status,
@@ -318,7 +318,7 @@ class ReportsWidget(QWidget):
                         GROUP BY c.id ORDER BY c.id DESC""")
             return (["رقم الجرد", "النوع", "البداية", "النهاية", "الحالة",
                      "عدد الأصناف", "إجمالي الفرق", "قيمة الفرق"],
-                    [[r[0], r[1], r[2] or "", r[3] or "", r[4], r[5], r[6], f(r[7])] for r in rows],
+                    [[r[0], r[1], r[2] or "", r[3] or "", count_status_name(r[4]), r[5], r[6], f(r[7])] for r in rows],
                     {"عدد عمليات الجرد": len(rows)})
         if key == "best_sellers":
             rows = q("""SELECT l.name, SUM(l.qty), SUM(l.total)
@@ -370,14 +370,14 @@ class ReportsWidget(QWidget):
             inn = sum(r[4] for r in rows if r[2] == "in")
             out = sum(r[4] for r in rows if r[2] == "out")
             return (["التاريخ", "الصندوق", "الاتجاه", "النوع", "المبلغ", "ملاحظة"],
-                    [[r[0], r[1], "وارد" if r[2] == "in" else "صادر", r[3], f(r[4]), r[5] or ""]
+                    [[r[0], r[1], "وارد" if r[2] == "in" else "صادر", cash_move_kind_name(r[3]), f(r[4]), r[5] or ""]
                      for r in rows],
                     {"وارد": f(inn), "صادر": f(out), "الصافي": f(inn - out)})
         if key == "trial_balance":
             tb_rows, td, tc = trial_balance(con)
             diff = round(td - tc, 3)
             headers = ["كود الحساب", "اسم الحساب", "النوع", "مدين", "دائن"]
-            data = [[r["code"], r["name"], r["type"], f(r["debit"]), f(r["credit"])]
+            data = [[r["code"], r["name"], account_type_name(r["type"]), f(r["debit"]), f(r["credit"])]
                     for r in tb_rows]
             data.append(["", "الإجمالي", "", f(td), f(tc)])
             return (headers, data,

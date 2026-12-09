@@ -331,6 +331,60 @@ class ArabicOnlyTestCase(unittest.TestCase):
             text = Path(path).read_text(encoding="utf-8")
             self.assertNotIn("رمز", text, f"كلمة «رمز» في {path} — الصحيح «الكود»")
 
+    # -- 12. مفاتيح الجداول والتقارير والفواتير الداخلية كلها لها اسم عربي --
+    # (انحدار v1.0.6: أعمدة «النوع»/«الدفع»/«الحالة» كانت تعرض المفتاح
+    # اللاتيني نفسه — sale / cash / draft — بدل الاسم العربي)
+    def test_internal_enum_keys_have_arabic_names(self):
+        import re
+        from app.config import (payment_type_name, cash_move_kind_name,
+                                stock_ref_name, count_status_name,
+                                account_type_name, payment_method_name)
+
+        def assert_arabic(name, key):
+            self.assertTrue(name, f"اسم عربي مفقود للمفتاح {key}")
+            self.assertIsNone(re.search(r"[A-Za-z]", name),
+                              f"اسم «{name}» للمفتاح {key} فيه حروف لاتينية")
+
+        self.assertEqual(payment_type_name("partial"), "جزئي")
+        self.assertEqual(payment_type_name("cash"), "نقدي")
+        self.assertEqual(payment_type_name("credit"), "آجل")
+        for key in ("sale", "purchase", "sale_return", "purchase_return",
+                    "payment", "voucher", "expense", "revenue", "transfer"):
+            assert_arabic(cash_move_kind_name(key), key)
+        for key in ("purchase", "sale", "sale_return", "purchase_return",
+                    "inventory_count"):
+            assert_arabic(stock_ref_name(key), key)
+        self.assertEqual(count_status_name("draft"), "مسودة")
+        self.assertEqual(count_status_name("approved"), "معتمد")
+        for key in ("asset", "liability", "equity", "revenue", "expense"):
+            assert_arabic(account_type_name(key), key)
+        self.assertEqual(payment_method_name("cash"), "نقدي")
+
+    # -- 13. فاتورة شراء جزئية تعرض «جزئي» لا «partial» --
+    def test_partial_purchase_invoice_shows_arabic(self):
+        from app import services as s
+        from app.ui.printing import invoice_html
+        sup = self.con.execute("SELECT id FROM suppliers").fetchone()
+        if not sup:
+            self.con.execute("INSERT INTO suppliers(name) VALUES('مورد')")
+            self.con.commit()
+            sup = self.con.execute("SELECT id FROM suppliers").fetchone()
+        # رصيد صندوق كافٍ لجزء من الفاتورة (دفع جزئي حقيقي: 100 من 200)
+        self.con.execute("UPDATE cashboxes SET balance=1000 WHERE id=1")
+        self.con.commit()
+        inv_id, _num, _t = s.create_purchase(
+            self.con, sup["id"], [(self.pid, 2, 100)],
+            paid=100, payment_type="partial", cashbox_id=1,
+            user_id=ADMIN["id"])
+        html = invoice_html(self.con, inv_id, kind="purchase")
+        self.assertIn("جزئي", html)
+        self.assertNotIn("partial", html)
+
+    # -- 14. نافذة «حول» تعرض إصدار البرنامج الحالي --
+    def test_about_dialog_shows_current_version(self):
+        from app.config import VERSION
+        self.assertEqual(VERSION, "1.0.6")
+
     # -- 7. ترحيل البيع لا يفتح الطباعة تلقائياً --
     def test_pos_confirm_does_not_print(self):
         import app.ui.pos as pos_mod

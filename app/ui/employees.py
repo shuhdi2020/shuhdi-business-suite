@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QDate
 from ..services import create_employee
 from ..config import BASE_CURRENCY, currency_decimals
 from ..database import get_setting
-from .theme import fmt_money, align_numbers, fit_table, msg_error, msg_warn, msg_confirm
+from .theme import fmt_money, align_numbers, fit_table, msg_error, msg_warn, msg_confirm, chain_enter
 class EmployeeDialog(QDialog):
     def __init__(self, con, employee=None, parent=None):
         super().__init__(parent)
@@ -42,6 +42,9 @@ class EmployeeDialog(QDialog):
         lay.addLayout(form)
         btn = QPushButton("حفظ"); btn.setObjectName("gold"); btn.clicked.connect(self._save)
         lay.addWidget(btn)
+        # Enter: الاسم → الهاتف → الوظيفة → الراتب → التاريخ → الملاحظة → حفظ
+        chain_enter([self.name, self.phone, self.job, self.salary, self.hire, self.note],
+                    final=self._save)
     def _save(self):
         if not self.name.text().strip():
             msg_warn(self, "خطأ", "أدخل اسم الموظف.")
