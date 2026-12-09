@@ -25,12 +25,58 @@ def create_user(con, username, password, full_name, role, must_change=0):
                 (username, hash_pw(password), full_name, role, must_change))
     return cur.lastrowid
 
-def create_product(con, name, barcode=None, category_id=None, unit="قطعة", purchase_price=0, sale_price=0, qty=0, reorder_level=0):
+def create_product(con, name, barcode=None, category_id=None, unit="قطعة", purchase_price=0, sale_price=0, qty=0, reorder_level=0,
+                   pack_qty=0, dozen_price=0, pack_price=0, wholesale_price=0, company=""):
     cur = con.cursor()
-    cur.execute("""INSERT INTO products(name,barcode,category_id,unit,purchase_price,sale_price,avg_cost,qty,reorder_level)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (name, barcode, category_id, unit, purchase_price, sale_price, purchase_price, qty, reorder_level))
+    cur.execute("""INSERT INTO products(name,barcode,category_id,unit,purchase_price,sale_price,avg_cost,qty,reorder_level,
+                   pack_qty,dozen_price,pack_price,wholesale_price,company)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (name, barcode, category_id, unit, purchase_price, sale_price, purchase_price, qty, reorder_level,
+                 pack_qty, dozen_price, pack_price, wholesale_price, company or ""))
     return cur.lastrowid
+
+_PRODUCT_FIELDS = {"name", "barcode", "category_id", "unit", "purchase_price", "sale_price",
+                   "reorder_level", "pack_qty", "dozen_price", "pack_price",
+                   "wholesale_price", "company"}
+
+def update_product(con, product_id, **fields):
+    """تحديث حقول تعريف الصنف فقط (الكمية لا تتغير هنا؛ حركتها عبر الفواتير والجرد)."""
+    sets = {k: v for k, v in fields.items() if k in _PRODUCT_FIELDS}
+    if not sets:
+        return
+    sets["barcode"] = sets.get("barcode") or None
+    cols = ", ".join(f"{k}=?" for k in sets)
+    con.execute(f"UPDATE products SET {cols} WHERE id=?", (*sets.values(), product_id))
+    con.commit()
+
+def add_flavor(con, product_id, name, barcode=None):
+    """نكهة/نوع فرعي للصنف بباركودها الخاص (مثل نكهات العصير في نظام دلفي)."""
+    cur = con.cursor()
+    cur.execute("INSERT INTO product_flavors(product_id,name,barcode) VALUES(?,?,?)",
+                (product_id, name.strip(), (barcode or "").strip() or None))
+    con.commit()
+    return cur.lastrowid
+
+def list_flavors(con, product_id):
+    return [dict(r) for r in con.execute(
+        "SELECT id, name, barcode FROM product_flavors WHERE product_id=? ORDER BY id", (product_id,)).fetchall()]
+
+def delete_flavor(con, flavor_id):
+    con.execute("DELETE FROM product_flavors WHERE id=?", (flavor_id,))
+    con.commit()
+
+def find_product_by_barcode(con, code):
+    """إيجاد الصنف بباركوده أو بباركود إحدى نكهاته (لمسح الباركود في نقطة البيع)."""
+    row = con.execute(
+        "SELECT id, name, barcode, sale_price, qty, avg_cost, unit FROM products WHERE active=1 AND barcode=?",
+        (code,)).fetchone()
+    if row:
+        return dict(row)
+    row = con.execute(
+        """SELECT p.id, p.name, p.barcode, p.sale_price, p.qty, p.avg_cost, p.unit
+           FROM product_flavors f JOIN products p ON p.id=f.product_id
+           WHERE p.active=1 AND f.barcode=?""", (code,)).fetchone()
+    return dict(row) if row else None
 
 def _apply_stock(con, product_id, qty_change, cost, ref_type, ref_id, user_id):
     """تحديث الكمية + المتوسط المرجح عند الشراء فقط (qty_change>0 وسعر شراء)."""

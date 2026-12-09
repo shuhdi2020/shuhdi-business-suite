@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS warehouses(id INTEGER PRIMARY KEY AUTOINCREMENT, name
 CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, barcode TEXT UNIQUE,
   category_id INTEGER REFERENCES categories(id), unit TEXT DEFAULT 'قطعة', purchase_price REAL DEFAULT 0,
   sale_price REAL DEFAULT 0, avg_cost REAL DEFAULT 0, qty REAL DEFAULT 0, reorder_level REAL DEFAULT 0,
-  warehouse_id INTEGER DEFAULT 1, active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')));
+  warehouse_id INTEGER DEFAULT 1, active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')),
+  pack_qty REAL DEFAULT 0, dozen_price REAL DEFAULT 0, pack_price REAL DEFAULT 0,
+  wholesale_price REAL DEFAULT 0, company TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS product_flavors(id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES products(id), name TEXT NOT NULL, barcode TEXT UNIQUE,
+  created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id),
   qty_change REAL NOT NULL, cost REAL DEFAULT 0, ref_type TEXT, ref_id INTEGER, note TEXT, created_at TEXT DEFAULT (datetime('now')), user_id INTEGER);
 CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
@@ -120,14 +125,29 @@ CUSTOMER_COLUMNS = {
     "credit_limit": "REAL DEFAULT 0",
 }
 
+PRODUCT_COLUMNS = {
+    "pack_qty": "REAL DEFAULT 0", "dozen_price": "REAL DEFAULT 0",
+    "pack_price": "REAL DEFAULT 0", "wholesale_price": "REAL DEFAULT 0",
+    "company": "TEXT DEFAULT ''",
+}
+
 def _migrate(con):
     """إضافة أعمدة بطاقة العميل (دلفي) إن كانت قاعدة البيانات قديمة،
     وإضافة العملات القياسية الناقصة إلى جدول العملات (دون تغيير العملة
-    الأساسية المخزنة في قاعدة بيانات قائمة — مبالغها مسجلة بتلك العملة)."""
+    الأساسية المخزنة في قاعدة بيانات قائمة — مبالغها مسجلة بتلك العملة).
+    وأعمدة بطاقة الصنف (أسعار الدستة/العبوة/الجملة + الشركة + عدد العبوة)
+    وجدول النكهات، لقواعد البيانات القائمة."""
     have = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
     for col, ddl in CUSTOMER_COLUMNS.items():
         if col not in have:
             con.execute(f"ALTER TABLE customers ADD COLUMN {col} {ddl}")
+    have_p = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+    for col, ddl in PRODUCT_COLUMNS.items():
+        if col not in have_p:
+            con.execute(f"ALTER TABLE products ADD COLUMN {col} {ddl}")
+    con.execute("""CREATE TABLE IF NOT EXISTS product_flavors(id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id), name TEXT NOT NULL, barcode TEXT UNIQUE,
+      created_at TEXT DEFAULT (datetime('now')))""")
     for code, (name, _dec) in CURRENCIES.items():
         con.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES(?,?,0)",
                     (code, name))

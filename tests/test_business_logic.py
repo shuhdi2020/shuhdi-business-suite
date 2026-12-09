@@ -442,5 +442,74 @@ class BusinessLogicTestCase(unittest.TestCase):
         self.assertIn(number, html)
 
 
+class ItemCardTestCase(unittest.TestCase):
+    """بطاقة الصنف (مطابقة الفيديو): أسعار متعددة + شركة + نكهات بباركودات + ترحيل قواعد قديمة."""
+
+    def setUp(self):
+        self.con = init_db(":memory:")
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_product_multi_prices_and_company(self):
+        pid = s.create_product(
+            self.con, "عصير مانجو 1لتر", barcode="1001", company="شركة النيل",
+            purchase_price=5, sale_price=5.5, dozen_price=60, pack_price=30,
+            pack_qty=12, wholesale_price=5.2, qty=48, reorder_level=10)
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(row["company"], "شركة النيل")
+        self.assertEqual(row["dozen_price"], 60)
+        self.assertEqual(row["pack_price"], 30)
+        self.assertEqual(row["pack_qty"], 12)
+        self.assertEqual(row["wholesale_price"], 5.2)
+
+    def test_update_product_keeps_qty(self):
+        pid = s.create_product(self.con, "سكر", qty=20)
+        s.update_product(self.con, pid, sale_price=200, company="شركة السكر")
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(row["sale_price"], 200)
+        self.assertEqual(row["company"], "شركة السكر")
+        self.assertEqual(row["qty"], 20)  # الكمية لا تتغير من بطاقة الصنف
+
+    def test_flavors_crud_and_barcode_lookup(self):
+        pid = s.create_product(self.con, "عصير", barcode="2001", sale_price=10, qty=5)
+        f1 = s.add_flavor(self.con, pid, "مانجو", "20011")
+        f2 = s.add_flavor(self.con, pid, "فراولة", "20012")
+        self.assertEqual(len(s.list_flavors(self.con, pid)), 2)
+        # مسح باركود الصنف نفسه
+        self.assertEqual(s.find_product_by_barcode(self.con, "2001")["id"], pid)
+        # مسح باركود نكهة يجد الصنف
+        found = s.find_product_by_barcode(self.con, "20012")
+        self.assertIsNotNone(found)
+        self.assertEqual(found["id"], pid)
+        self.assertIsNone(s.find_product_by_barcode(self.con, "99999"))
+        s.delete_flavor(self.con, f1)
+        self.assertEqual(len(s.list_flavors(self.con, pid)), 1)
+        self.assertEqual(s.list_flavors(self.con, pid)[0]["id"], f2)
+
+    def test_migrate_adds_product_columns_to_old_db(self):
+        import sqlite3
+        from app.database import _migrate
+        con = sqlite3.connect(":memory:")
+        con.row_factory = sqlite3.Row
+        # قاعدة قديمة: جدول products بلا الأعمدة الجديدة، وبلا جدول نكهات.
+        con.execute("""CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            barcode TEXT UNIQUE, category_id INTEGER, unit TEXT DEFAULT 'قطعة',
+            purchase_price REAL DEFAULT 0, sale_price REAL DEFAULT 0, avg_cost REAL DEFAULT 0,
+            qty REAL DEFAULT 0, reorder_level REAL DEFAULT 0, warehouse_id INTEGER DEFAULT 1,
+            active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))""")
+        con.execute("CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+        con.execute("CREATE TABLE currencies(code TEXT, name TEXT, is_base INTEGER)")
+        con.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO settings VALUES('base_currency','SDG')")
+        _migrate(con)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+        for col in ("pack_qty", "dozen_price", "pack_price", "wholesale_price", "company"):
+            self.assertIn(col, cols)
+        self.assertIsNotNone(con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='product_flavors'").fetchone())
+        con.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

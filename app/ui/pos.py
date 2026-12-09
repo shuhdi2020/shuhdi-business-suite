@@ -325,9 +325,11 @@ class POSPage(QWidget):
         q = self.barcode.text().strip()
         if not q:
             return
-        row = self.con.execute("SELECT id, name, barcode, sale_price, qty, avg_cost, unit FROM products WHERE active=1 AND barcode=?", (q,)).fetchone()
+        # يجد الصنف بباركوده أو بباركود إحدى نكهاته.
+        from ..services import find_product_by_barcode
+        row = find_product_by_barcode(self.con, q)
         if row:
-            self._add_to_cart(dict(row))
+            self._add_to_cart(row)
             self.barcode.clear()
         else:
             QMessageBox.warning(self, "غير موجود", f"لا يوجد صنف بالباركود {q}.")

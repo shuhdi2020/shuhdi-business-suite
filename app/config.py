@@ -52,13 +52,15 @@ VERSION = "1.0.0"
 # للأزرار والشبكات، رمادي فاتح لخلفيات النوافذ والجداول، أبيض للحقول،
 # ذهبي لعناوين الشاشة الرئيسية، أحمر للأرصدة السالبة، أخضر للموجبة/القبول.
 COLORS = {
-    "navy": "#0A2A5E", "navy_light": "#1F5FA8", "royal": "#1F5FA8",
-    "royal_dark": "#174A7C", "royal_light": "#2A6FC0",
+    # لوحة عصرية: تركوازي عميق + ذهبي، خلفية فاتحة نظيفة (قاعدة الشكل الجمالي الجديد).
+    "navy": "#0F4C5C", "navy_light": "#146A7A", "royal": "#17808A",
+    "royal_dark": "#0C3B47", "royal_light": "#2A9BB0",
     "gold": "#C9A227", "gold_light": "#E3C565",
-    "white": "#FFFFFF", "light_grey": "#EDEFF2", "grey": "#C5CDD5",
+    "white": "#FFFFFF", "light_grey": "#F4F6F8", "grey": "#D5DDE3",
     "text": "#1A2733", "muted": "#5A6B7A",
-    "green": "#1E8E5A", "red": "#C0392B", "amber": "#B7791F",
-    "select_blue": "#BFD9F2", "header_blue": "#1F5FA8",
+    "green": "#1E9E6A", "red": "#D64545", "amber": "#E8A13D",
+    "green_bg": "#E3F4EC", "red_bg": "#FDECEC", "amber_bg": "#FFF4DE",
+    "select_blue": "#D6EAF8", "header_blue": "#0F4C5C",
 }
 FONT_FAMILY = "Segoe UI"  # خط واضح؛ على لينكس يقع تلقائياً على بديل متاح
 
