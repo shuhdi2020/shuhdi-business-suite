@@ -508,26 +508,34 @@ def chain_enter(fields, final=None):
     وآخر خانة تنفذ final (مثلاً زر الحفظ). تعمل مع QLineEdit ومع
     QSpinBox/QDoubleSpinBox (عبر مرشح Enter — إشارة returnPressed الداخلية
     للسبين تنطلق مرتين لنفس الضغطة، فالمرشح يضمن التنفيذ مرة واحدة فقط).
-    الخانات التي بلا إشارة Enter (قوائم غير قابلة للكتابة) تُتخطى
-    في السلسلة — الوصول إليها بالتاب أو الفأرة كالمعتاد."""
+    المرشح يبتلع الحدث بعد تنفيذه حتى لا يصل إلى الحوار فيفعّل زرّه
+    الافتراضي قبل أوانه. الخانات التي بلا إشارة Enter (قوائم غير قابلة
+    للكتابة) تُتخطى في السلسلة — الوصول إليها بالتاب أو الفأرة كالمعتاد."""
     from PySide6.QtCore import QEvent, QObject, Qt
 
-    class _EnterFilter(QObject):
-        """يلتقط Enter مرة واحدة بالضبط من خانة سبين، ويثبّت الرقم المكتوب
-        قبل تنفيذ الإجراء."""
+    class _ChainEnterFilter(QObject):
+        """يلتقط Enter من الخانة وينفذ الإجراء مرة واحدة، ويبتلع الحدث.
 
-        def __init__(self, spin, action):
-            super().__init__(spin.lineEdit())
-            self._spin = spin
+        الابتلاع ضروري: QLineEdit يطلق returnPressed ثم يمرّر الحدث إلى
+        الحوار، فيفعّل زرّه الافتراضي (الدخول/الحفظ) قبل أوانه — في الدخول
+        مثلاً كان Enter في اسم المستخدم يحاول الدخول بكلمة مرور فارغة رغم
+        أن السلسلة نقلت التركيز إلى كلمة المرور. للسبين يُثبَّت الرقم
+        المكتوب أولاً عبر interpretText.
+        """
+
+        def __init__(self, target, action, spin=None):
+            super().__init__(target)
             self._action = action
-            spin.lineEdit().installEventFilter(self)
+            self._spin = spin
+            target.installEventFilter(self)
 
         def eventFilter(self, obj, event):
             if (event.type() == QEvent.KeyPress
                     and event.key() in (Qt.Key_Return, Qt.Key_Enter)):
-                if hasattr(self._spin, "interpretText"):
+                if self._spin is not None and hasattr(self._spin, "interpretText"):
                     self._spin.interpretText()
                 self._action()
+                return True
             return False
 
     for i, w in enumerate(fields):
@@ -543,9 +551,9 @@ def chain_enter(fields, final=None):
         else:
             continue
         if hasattr(w, "interpretText"):
-            _EnterFilter(w, action)
+            _ChainEnterFilter(w.lineEdit(), action, spin=w)
         elif hasattr(w, "returnPressed"):
-            w.returnPressed.connect(action)
+            _ChainEnterFilter(w, action)
         elif hasattr(w, "isEditable") and not w.isEditable():
             # قائمة غير قابلة للكتابة (مثل عملة المعالج): Enter فيها لا
             # إشارة له، فمرشح يلتقطه وينفذ الإجراء — لكن إن كانت القائمة
@@ -801,8 +809,13 @@ _PREVIEW_LABELS = {
 }
 
 
-def arabic_preview(preview):
-    """يعرّب أزرار شريط معاينة الطباعة (نصاً وتلميحاً) وعنوان نافذتها."""
+def arabic_preview(preview, printer=None):
+    """يعرّب أزرار شريط معاينة الطباعة (نصاً وتلميحاً) وعنوان نافذتها.
+
+    الطابعة تُمرَّر صراحةً لأن QPrintPreviewDialog لا يملكها: إن
+    أُنشئت الطابعة مؤقتاً في سطر إنشاء المعاينة تُحذف فوراً فيبقى
+    مؤشرها معلقاً وينهار preview.printer() — فالمتصل يحتفظ بها
+    ويمررها هنا."""
     from PySide6.QtWidgets import QToolButton
     preview.setWindowTitle("معاينة قبل الطباعة")
     for b in preview.findChildren(QToolButton):
@@ -812,4 +825,156 @@ def arabic_preview(preview):
                 b.setText(ar)
                 b.setToolTip(ar)
                 break
+    # زر «إعداد الصفحة» الجاهز يفتح حوار Qt — ترجمته العربية ناقصة (الحجم
+    # والهوامش تبقى إنجليزية) — فنعيد توجيهه إلى حوارنا العربي بالكامل.
+    _rewire_page_setup(preview, printer)
     return preview
+
+
+def arabic_page_setup(printer, parent=None):
+    """حوار «إعداد الصفحة» عربي بالكامل — بديل لحوار Qt الجاهز.
+
+    ترجمة Qt العربية (qtbase_ar) لا تترجم كل تسميات ذلك الحوار (الحجم،
+    المصدر، الهوامش، يمين/يسار/أعلى/أسفل تبقى إنجليزية)، فهذا الحوار يبنيها
+    من شيفرتنا عربياً ويطبّق الاختيار على الطابعة. يعيد True عند «موافق»،
+    وFalse عند «إلغاء». رموز مقاسات الورق (A4 وLetter) أسماء مقاسات عالمية،
+    مثل A4 المسموح بها في البرنامج.
+    """
+    from PySide6.QtCore import QMarginsF, Qt
+    from PySide6.QtGui import QPageLayout, QPageSize
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+                                   QComboBox, QDoubleSpinBox, QGroupBox, QLabel,
+                                   QPushButton, QRadioButton)
+    layout = printer.pageLayout()
+    margins = layout.margins(QPageLayout.Unit.Millimeter)
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("إعداد الصفحة")
+    dlg.setLayoutDirection(Qt.RightToLeft)
+    dlg.setMinimumWidth(340)
+    lay = QVBoxLayout(dlg)
+    # هامش علوي 20px: عنوان أول مجموعة («الورق») يرسم نصف حروفه
+    # فوق إطارها، فهامش افتراضي ضيق كان يقصّ نصفه العلوي.
+    lay.setContentsMargins(14, 20, 14, 14)
+
+    paper = QGroupBox("الورق")
+    form = QFormLayout(paper)
+    size_box = QComboBox()
+    for text, size_id in (("A4", QPageSize.PageSizeId.A4),
+                          ("Letter", QPageSize.PageSizeId.Letter),
+                          ("A5", QPageSize.PageSizeId.A5)):
+        size_box.addItem(text, size_id)
+    cur_id = layout.pageSize().id()
+    idx = size_box.findData(cur_id)
+    if idx >= 0:
+        size_box.setCurrentIndex(idx)
+    form.addRow("الحجم:", size_box)
+    lay.addWidget(paper)
+
+    orient = QGroupBox("الاتجاه")
+    o_lay = QHBoxLayout(orient)
+    portrait = QRadioButton("عمودي")
+    landscape = QRadioButton("أفقي")
+    if layout.orientation() == QPageLayout.Orientation.Landscape:
+        landscape.setChecked(True)
+    else:
+        portrait.setChecked(True)
+    o_lay.addWidget(portrait); o_lay.addWidget(landscape); o_lay.addStretch()
+    lay.addWidget(orient)
+
+    mg = QGroupBox("الهوامش (ملم)")
+    m_lay = QHBoxLayout(mg)
+    spins = {}
+    for key, label, value in (("right", "يمين", margins.right()),
+                              ("left", "يسار", margins.left()),
+                              ("top", "أعلى", margins.top()),
+                              ("bottom", "أسفل", margins.bottom())):
+        col = QVBoxLayout(); col.setSpacing(2)
+        col.addWidget(QLabel(label))
+        spin = QDoubleSpinBox()
+        spin.setRange(0, 50); spin.setDecimals(1); spin.setValue(float(value))
+        spin.setSuffix(" ملم")
+        spins[key] = spin
+        col.addWidget(spin)
+        m_lay.addLayout(col)
+    lay.addWidget(mg)
+
+    btns = QHBoxLayout()
+    b_ok = QPushButton("موافق"); b_ok.setObjectName("gold")
+    b_ok.clicked.connect(dlg.accept)
+    b_cl = QPushButton("إلغاء"); b_cl.setObjectName("ghost")
+    b_cl.clicked.connect(dlg.reject)
+    btns.addWidget(b_ok); btns.addWidget(b_cl); btns.addStretch()
+    lay.addLayout(btns)
+
+    if dlg.exec() != QDialog.Accepted:
+        return False
+    printer.setPageSize(QPageSize(size_box.currentData()))
+    printer.setPageOrientation(
+        QPageLayout.Orientation.Landscape if landscape.isChecked()
+        else QPageLayout.Orientation.Portrait)
+    printer.setPageMargins(
+        QMarginsF(spins["left"].value(), spins["top"].value(),
+                  spins["right"].value(), spins["bottom"].value()),
+        QPageLayout.Unit.Millimeter)
+    return True
+
+
+def _rewire_page_setup(preview, printer=None):
+    """يعيد توجيه زر إعداد الصفحة في معاينة الطباعة إلى حوارنا العربي.
+
+    التوصيلة الحقيقية ليست إشارة clicked للزر (لا اتصال عليها أصلاً —
+    فصلها كان يفشل بتحذير) بل QAction الافتراضي «Page setup»؛ ففصل
+    triggered عنه هو ما يمنع حوار Qt الإنجليزي من الظهور، ثم نوصل
+    clicked إلى حوارنا العربي. بلا هذا الفصل كان الزر يفتح الحوارين
+    معاً (العربي + الإنجليزي)."""
+    import re
+    from PySide6.QtWidgets import QToolButton
+
+    def _norm(s):
+        return re.sub(r"[\u064b-\u0652\u0640]", "", s or "").strip().lower()
+
+    targets = {"page setup", "إعداد الصفحة", "اعداد الصفحة"}
+    for b in preview.findChildren(QToolButton):
+        if _norm(b.text()) in targets or _norm(b.toolTip()) in targets:
+            act = b.defaultAction()
+            if act is not None:
+                try:
+                    act.triggered.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+            printer = printer if printer is not None else preview.printer()
+            b.clicked.connect(
+                lambda _checked=False, p=printer, w=preview: arabic_page_setup(p, w))
+            return True
+    return False
+
+
+def install_qt_arabic(app):
+    """يثبّت ترجمة Qt العربية (qtbase_ar.qm) على التطبيق كله.
+
+    حوارات Qt الجاهزة — «إعداد الصفحة» و«معاينة الطباعة» وأزرارها و«اختيار
+    الملف» ورسائل النظام — لا تكتبها شيفرتنا، بل تأتي نصوصها الإنجليزية من Qt
+    نفسها؛ وهذه الترجمة المرفقة مع PySide6 تعرّبها كلها دفعة واحدة. تُستدعى
+    مرة واحدة عند إنشاء QApplication وقبل فتح أي حوار. تعيد True إن نجح
+    التثبيت، وFalse إن لم يوجد ملف الترجمة (تبقى الحوارات إنجليزية حينها).
+    """
+    from PySide6.QtCore import QTranslator, QLibraryInfo
+    translator = QTranslator(app)
+    paths = []
+    try:
+        paths.append(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath))
+    except Exception:
+        pass
+    try:
+        import os
+        import PySide6
+        paths.append(os.path.join(os.path.dirname(PySide6.__file__), "Qt", "translations"))
+    except Exception:
+        pass
+    for path in paths:
+        if path and translator.load("qtbase_ar", path):
+            app.installTranslator(translator)
+            # إبقاء المترجم حياً طوال عمر التطبيق؛ جمعه يلغي الترجمة.
+            app._qt_ar_translator = translator
+            return True
+    return False

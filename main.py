@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from app.config import APP_NAME  # فارغ عمداً — بدون اسم تجاري
 from app.database import init_db, get_setting
-from app.ui.theme import apply_theme
+from app.ui.theme import apply_theme, install_qt_arabic
 from app.ui.setup_wizard import SetupWizard
 from app.ui.login import LoginDialog
 from app.ui.main_window import MainWindow
@@ -141,6 +141,9 @@ def main():
         return _smoke_test()
     app = QApplication(sys.argv)
     app.setApplicationName("Tajer")  # معرّف داخلي فقط، لا يظهر للمستخدم
+    # ترجمة حوارات Qt الجاهزة (إعداد الصفحة، معاينة الطباعة...) إلى العربية
+    # قبل فتح أي حوار؛ بلا هذا تبقى تلك الحوارات إنجليزية من Qt نفسها.
+    install_qt_arabic(app)
     app.setLayoutDirection(Qt.RightToLeft)
     # خط واضح ومقروء في كل مكان (حتى الحوارات ورسائل النظام): Segoe UI أولاً،
     # ثم Tahoma — لا خطوط زخرفية/يدوية أبداً.

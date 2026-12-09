@@ -232,9 +232,9 @@ class _CustomerCard(QWidget):
         cls_row.addStretch()
         form.addLayout(cls_row, 9, 0, 1, 4)
         disc_row = QHBoxLayout()
-        self.f_earned = QDoubleSpinBox(); self.f_earned.setRange(0, 100); self.f_earned.setDecimals(2); self.f_earned.setSuffix(" %")
+        # «خصم مكتسب» أُزيل: خانة ميتة — تُحفظ فقط ولا تؤثر في أي سعر أو
+        # تقرير. بقي «خصم مسموح به» وحده (خصم الجملة في البيع).
         self.f_allowed = QDoubleSpinBox(); self.f_allowed.setRange(0, 100); self.f_allowed.setDecimals(2); self.f_allowed.setSuffix(" %")
-        disc_row.addWidget(QLabel("خصم مكتسب:")); disc_row.addWidget(self.f_earned)
         disc_row.addWidget(QLabel("خصم مسموح به:")); disc_row.addWidget(self.f_allowed)
         disc_row.addStretch()
         form.addLayout(disc_row, 10, 0, 1, 4)
@@ -433,7 +433,6 @@ class _CustomerCard(QWidget):
         self.c_is_supplier.setChecked(bool(row["is_supplier"]))
         self.c_is_customer.setChecked(bool(row["is_customer"]))
         self.c_is_general.setChecked(row["customer_type"] == "عام" and not row["is_customer"] and not row["is_supplier"])
-        self.f_earned.setValue(row["earned_discount"] or 0)
         self.f_allowed.setValue(row["allowed_discount"] or 0)
     # ---------- إضافة / تعديل / حفظ / حذف / تراجع ----------
     def _clear_form(self):
@@ -453,7 +452,6 @@ class _CustomerCard(QWidget):
         self.c_is_supplier.setChecked(False)
         self.c_is_customer.setChecked(True)
         self.c_is_general.setChecked(False)
-        self.f_earned.setValue(0)
         self.f_allowed.setValue(0)
         self.f_name.setFocus()
     def _add(self):
@@ -476,7 +474,7 @@ class _CustomerCard(QWidget):
         vals = (name, phone, self.f_region.currentText().strip(), self.f_rep.currentText().strip(),
                 self.f_barcode.text().strip(), landline, self.f_email.text().strip(),
                 self.f_start.date().toString("yyyy-MM-dd"), self.f_notes.text().strip(),
-                cust_type, sale_type, self.f_earned.value(), self.f_allowed.value(),
+                cust_type, sale_type, self.f_allowed.value(),
                 1 if self.c_is_supplier.isChecked() else 0,
                 1 if self.c_is_customer.isChecked() else 0,
                 self.f_credit_limit.value(), self.f_opening.value())
@@ -485,16 +483,16 @@ class _CustomerCard(QWidget):
                 self.con.execute(
                     """UPDATE customers SET name=?, phone=?, region=?, sales_rep=?, barcode=?,
                        landline=?, email=?, start_date=?, notes=?, customer_type=?, sale_type=?,
-                       earned_discount=?, allowed_discount=?, is_supplier=?, is_customer=?,
+                       allowed_discount=?, is_supplier=?, is_customer=?,
                        credit_limit=?, opening_balance=? WHERE id=?""",
                     vals + (self.current_id,))
             else:
                 cur = self.con.cursor()
                 cur.execute(
                     """INSERT INTO customers(name, phone, region, sales_rep, barcode, landline, email,
-                       start_date, notes, customer_type, sale_type, earned_discount, allowed_discount,
+                       start_date, notes, customer_type, sale_type, allowed_discount,
                        is_supplier, is_customer, credit_limit, opening_balance)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
                 self.current_id = cur.lastrowid
             self.con.commit()
         except Exception as e:
@@ -655,7 +653,7 @@ class _CustomerCard(QWidget):
             return
         printer = QPrinter(QPrinter.HighResolution)
         dlg = QPrintPreviewDialog(printer, self)
-        arabic_preview(dlg)
+        arabic_preview(dlg, printer)
         doc = QTextDocument()
         doc.setHtml(self._statement_html(self.current_id))
         dlg.paintRequested.connect(lambda p: doc.print_(p))
@@ -982,7 +980,7 @@ class _SupplierTab(QWidget):
                     f"<h3>الرصيد المستحق: {fmt_money(supplier_balance(self.con, pid), self._cur())}</h3></body></html>")
         printer = QPrinter(QPrinter.HighResolution)
         dlg = QPrintPreviewDialog(printer, self)
-        arabic_preview(dlg)
+        arabic_preview(dlg, printer)
         doc = QTextDocument(); doc.setHtml(html_doc)
         dlg.paintRequested.connect(lambda p: doc.print_(p))
         dlg.exec()

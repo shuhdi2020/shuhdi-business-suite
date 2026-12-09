@@ -3,7 +3,7 @@
 - شريط أدوات (10 أزرار): جديدة F8 | على الحساب Ctrl+Q | معلقة F9 | السعر F2 |
   الكمية F3 | حذف F12 | تحديث Ctrl+R | البطاقة F10 | ترحيل F5 | طباعة F1
   (اختصارا F6 لتعديل الكمية وF11 للطباعة يعملان من لوحة المفاتيح بلا زر ظاهر)
-- رأس الفاتورة: رقم فاتورة (ترقيم 97000001…)، العميل بإكمال تلقائي، ملاحظات.
+- رأس الفاتورة: رقم فاتورة تلقائي متسلسل (000001…)، العميل بإكمال تلقائي، ملاحظات.
 - جدول أصناف الفاتورة بتسعة أعمدة بعربي واضح — وعمودا العبوة
   (الكمية بالصندوق/سعر الصندوق) من حجم العبوة وسعرها في بطاقة الصنف.
 - شبكة أصناف سريعة مرقمة 00–31، ولوحة إجماليات (خصم/إجمالي/مدفوع/متبقي).
@@ -20,7 +20,7 @@ from PySide6.QtGui import QShortcut, QKeySequence
 from shiboken6 import delete as _delete_cpp
 from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
-from ..database import get_setting, set_setting
+from ..database import get_setting
 from .theme import (has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button,
                       fit_table, chain_enter, input_number, msg_error, msg_info,
                       msg_warn, msg_confirm, arabic_button_box)
@@ -29,15 +29,6 @@ from .printing import invoice_html, print_html
 
 CREDIT_CONFIRM_MSG = ("عفواً.. المدفوع لا يساوي إجمالي الفاتورة. "
                       "سيتم تسجيل هذا المدفوع للعميل المذكور، هل ترغب في الاستمرار؟")
-
-
-def _invoice_number(con):
-    """رقم فاتورة نقطة البيع التالي (ترقيم دلفي: 97000001…)."""
-    try:
-        last = int(get_setting(con, "pos_last_number", "97000000") or "97000000")
-    except ValueError:
-        last = 97000000
-    return str(last + 1)
 
 
 class _KeypadDialog(QDialog):
@@ -140,24 +131,21 @@ class POSPage(QWidget):
         head_box = QGroupBox("بيانات الفاتورة")
         head = QGridLayout(head_box)
         head.setSpacing(8)
-        self.inv_label = QLabel("رقم الفاتورة: —")
-        self.inv_label.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['red']};")
-        head.addWidget(self.inv_label, 0, 0)
         self.sale_kind = QLabel("مبيعات نقدية")
         self.sale_kind.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['royal']};")
-        head.addWidget(self.sale_kind, 0, 1)
-        head.addWidget(QLabel("العميل:"), 0, 2)
+        head.addWidget(self.sale_kind, 0, 0)
+        head.addWidget(QLabel("العميل:"), 0, 1)
         self.customer_edit = QLineEdit()
         self.customer_edit.setPlaceholderText("اسم العميل…")
         self.customer_edit.textChanged.connect(self._on_customer_text)
         # Enter في العميل ينزل للقارئ مباشرة — بلا فأرة
         self.customer_edit.returnPressed.connect(lambda: self.barcode.setFocus())
-        head.addWidget(self.customer_edit, 0, 3)
+        head.addWidget(self.customer_edit, 0, 2)
         self.customer_id = None
-        head.addWidget(QLabel("ملاحظات:"), 0, 4)
+        head.addWidget(QLabel("ملاحظات:"), 0, 3)
         self.note = QLineEdit()
         self.note.returnPressed.connect(lambda: self.barcode.setFocus())
-        head.addWidget(self.note, 0, 5)
+        head.addWidget(self.note, 0, 4)
         # تحذير الدين القديم: يظهر فور اختيار عميل عليه دين — قبل البيع.
         self.debt_label = QLabel("")
         self.debt_label.setWordWrap(True)
@@ -168,9 +156,9 @@ class POSPage(QWidget):
         self.barcode = QLineEdit()
         self.barcode.setPlaceholderText("باركود…")
         self.barcode.returnPressed.connect(self._scan_barcode)
-        head.addWidget(self.barcode, 1, 3, 1, 3)
-        head.setColumnStretch(3, 2)
-        head.setColumnStretch(5, 2)
+        head.addWidget(self.barcode, 1, 3, 1, 2)
+        head.setColumnStretch(2, 2)
+        head.setColumnStretch(4, 2)
         lay.addWidget(head_box)
 
         # جدول أصناف الفاتورة (أعمدة دلفي التسعة)
@@ -194,7 +182,11 @@ class POSPage(QWidget):
         scroll.setMinimumWidth(322)
         self._quick_scroll = scroll
         grid_wrap = QWidget()
-        self.grid = QGridLayout(grid_wrap)
+        # شبكة الأصناف السريعة متدفقة (FlowLayout) لا أعمدة ثابتة:
+        # 5 أعمدة ثابتة كانت تحتاج ~640px فتُضغط في 518px عند
+        # 1024px فتتداخل الأزرار 21px ويظهر شريط أفقي — أما التدفق
+        # فيلفّ الأزرار لصف جديد حسب العرض المتاح فلا تداخل ولا تمرير.
+        self.grid = FlowLayout(grid_wrap)
         scroll.setWidget(grid_wrap)
         mid.addWidget(scroll, 2)
 
@@ -323,7 +315,6 @@ class POSPage(QWidget):
         if self.con is None:
             return
         self._apply_currency()
-        self.inv_label.setText(f"رقم الفاتورة: {_invoice_number(self.con)}")
         self._load_quick_grid()
         self._render_lines()
 
@@ -343,7 +334,7 @@ class POSPage(QWidget):
             b = QPushButton(f"{i:02d}\n{r['name']}\n{fmt_amount(r['sale_price'], self._cur())}")
             b.setMinimumSize(110, 64)
             b.clicked.connect(lambda _c, row=dict(r): self._add_to_cart(row))
-            self.grid.addWidget(b, i // 5, i % 5)
+            self.grid.addWidget(b)
         # بلا أصناف سريعة تُخفى اللوحة كلها بدل مستطيل أزرق فارغ
         if hasattr(self, "_quick_scroll"):
             self._quick_scroll.setVisible(bool(rows))
@@ -635,18 +626,17 @@ class POSPage(QWidget):
             # رسالة دلفي حرفياً قبل الترحيل الآجل
             if not msg_confirm(self, "تأكيد الترحيل", CREDIT_CONFIRM_MSG):
                 return
-        number = _invoice_number(self.con)
         lines = [(pid, it["qty"], it["price"]) for pid, it in self.cart.items()]
         try:
+            # الرقم تلقائي متسلسل من create_sale (000001…) — بلا ترقيم دلفي.
             inv_id, number, _t, _cogs = create_sale(
                 self.con, self.customer_id, lines, paid=paid,
                 payment_type="cash" if paid >= total else "credit",
                 discount=self.discount.value(), cashbox_id=1,
-                user_id=(self.user or {}).get("id"), allow_credit=True, number=number)
+                user_id=(self.user or {}).get("id"), allow_credit=True)
         except Exception as e:
             msg_error(self, "تعذّر اعتماد البيع", str(e))
             return
-        set_setting(self.con, "pos_last_number", number)
         self.last_invoice_id = inv_id
         # الباقي للزبون يظهر فوراً في رسالة النجاح — بلا تمرير للأسفل
         typed = self.paid.value()

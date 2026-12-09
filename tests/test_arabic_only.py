@@ -131,8 +131,11 @@ class ArabicOnlyTestCase(unittest.TestCase):
         except ImportError:
             from PySide6.QtPrintSupport import QPrintPreviewDialog, QPrinter
         from app.ui.theme import arabic_preview
-        preview = QPrintPreviewDialog(QPrinter(QPrinter.HighResolution))
-        arabic_preview(preview)
+        # الطابعة في متغير: معاينة بطابعة مؤقتة تُحذف فوراً فينهار
+        # preview.printer() (مؤشر معلّق) عند إعادة التوجيه.
+        printer = QPrinter(QPrinter.HighResolution)
+        preview = QPrintPreviewDialog(printer)
+        arabic_preview(preview, printer)
         self.assertEqual(preview.windowTitle(), "معاينة قبل الطباعة")
         for b in preview.findChildren(QToolButton):
             assert_no_latin(self, b.text(), f"زر معاينة {b.toolTip()!r}")

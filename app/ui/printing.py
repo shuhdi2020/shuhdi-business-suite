@@ -230,7 +230,7 @@ def print_html(parent, html, printer_name=None, size="a4"):
     doc = QTextDocument()
     doc.setHtml(html)
     preview = QPrintPreviewDialog(printer, parent)
-    arabic_preview(preview)
+    arabic_preview(preview, printer)
     preview.paintRequested.connect(lambda p: doc.print_(p))
     if preview.exec() != QPrintPreviewDialog.Accepted:
         return False

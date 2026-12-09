@@ -399,13 +399,13 @@ class BusinessLogicTestCase(unittest.TestCase):
     def test_pos_custom_invoice_number(self):
         pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
         inv_id, number, _t, _c = s.create_sale(
-            self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="97000002")
-        self.assertEqual(number, "97000002")
+            self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="000099")
+        self.assertEqual(number, "000099")
         row = self.con.execute("SELECT number FROM sales_invoices WHERE id=?", (inv_id,)).fetchone()
-        self.assertEqual(row["number"], "97000002")
+        self.assertEqual(row["number"], "000099")
         # الرقم المكرر مرفوض (عمود UNIQUE)
         with self.assertRaises(Exception):
-            s.create_sale(self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="97000002")
+            s.create_sale(self.con, self.customer_id, [(pid, 1, 150)], paid=150, number="000099")
 
     def test_create_asset_and_employee(self):
         aid = s.create_asset(self.con, "سيارة توصيل", code="AST-1", category="مركبات",

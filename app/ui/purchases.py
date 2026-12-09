@@ -4,12 +4,22 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from ..config import BASE_CURRENCY, currency_decimals
+from ..config import BASE_CURRENCY, currency_decimals, COLORS
 from ..database import get_setting
 from ..services import create_purchase
 from .theme import (fmt_money, fmt_amount, section_label, align_numbers, fit_table,
                       chain_enter, input_number, msg_error, msg_info, msg_warn,
                       arabic_button_box)
+
+
+def _payment_type_for(paid, total):
+    """نوع الدفع من المدفوع وحده — بلا اختيار يدوي «طريقة الدفع»:
+    كامل = نقدي، صفر = آجل، بينهما = جزئي. نفس القيم المخزنة سابقاً."""
+    if paid <= 0:
+        return "credit"
+    if paid >= total:
+        return "cash"
+    return "partial"
 
 
 class _QtyDialog(QDialog):
@@ -107,15 +117,12 @@ class PurchasesPage(QWidget):
         self.table.cellDoubleClicked.connect(self._edit_line)
         lay.addWidget(self.table)
 
-        # صفان بدل صف واحد طويل: المورد وطريقة الدفع، ثم الخصم والمصاريف والمدفوع —
+        # صفان بدل صف واحد طويل: المورد، ثم الخصم والمصاريف والمدفوع —
         # حتى لا يتجاوز عرض الصف الشاشة الضيقة
         form = QVBoxLayout()
         form1 = QHBoxLayout()
         self.supplier = QComboBox()
         form1.addWidget(QLabel("المورد:")); form1.addWidget(self.supplier, 1)
-        self.pay_type = QComboBox(); self.pay_type.addItems(["نقدي", "آجل", "جزئي"])
-        self.pay_type.currentTextChanged.connect(self._on_pay_type)
-        form1.addWidget(QLabel("طريقة الدفع:")); form1.addWidget(self.pay_type)
         form.addLayout(form1)
         form2 = QHBoxLayout()
         self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setPrefix("خصم: ")
@@ -132,10 +139,24 @@ class PurchasesPage(QWidget):
         form.addLayout(form2)
         lay.addLayout(form)
 
+        # الإجماليات: التسمية فوق الرقم لكلٍّ منهما (مثل نقطة البيع) — حتى لا
+        # يتداخل «الإجمالي» الكبير مع «المتبقي» مهما طال الرقم أو كبر الخط.
         tot = QHBoxLayout()
-        self.total_label = QLabel("الإجمالي: 0.00"); self.total_label.setObjectName("cardValue")
-        self.remain_label = QLabel("المتبقي: 0.000")
-        tot.addWidget(self.total_label); tot.addWidget(self.remain_label); tot.addStretch()
+        tot.setSpacing(24)
+        total_col = QVBoxLayout(); total_col.setSpacing(0)
+        total_cap = QLabel("الإجمالي"); total_cap.setObjectName("cardLabel")
+        total_col.addWidget(total_cap)
+        self.total_big = QLabel(fmt_money(0, self._cur())); self.total_big.setObjectName("cardValue")
+        self.total_big.setWordWrap(True)
+        total_col.addWidget(self.total_big)
+        remain_col = QVBoxLayout(); remain_col.setSpacing(0)
+        remain_cap = QLabel("المتبقي"); remain_cap.setObjectName("cardLabel")
+        remain_col.addWidget(remain_cap)
+        self.remain_amt = QLabel(fmt_money(0, self._cur()))
+        self.remain_amt.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['navy']};")
+        self.remain_amt.setWordWrap(True)
+        remain_col.addWidget(self.remain_amt)
+        tot.addLayout(total_col); tot.addLayout(remain_col); tot.addStretch()
         lay.addLayout(tot)
 
         btns = QHBoxLayout()
@@ -251,17 +272,10 @@ class PurchasesPage(QWidget):
         subtotal = sum(it["price"] * it["qty"] for it in self.lines.values())
         return max(0.0, subtotal - self.discount.value() + self.expenses.value())
 
-    def _on_pay_type(self, txt):
-        if txt == "نقدي":
-            self.paid.setValue(self._totals())
-        elif txt == "آجل":
-            self.paid.setValue(0)
-        self._recalc()
-
     def _recalc(self):
         total = self._totals()
-        self.total_label.setText(f"الإجمالي: {fmt_money(total, self._cur())}")
-        self.remain_label.setText(f"المتبقي: {fmt_money(total - min(self.paid.value(), total), self._cur())}")
+        self.total_big.setText(fmt_money(total, self._cur()))
+        self.remain_amt.setText(fmt_money(total - min(self.paid.value(), total), self._cur()))
 
     def _clear(self):
         self.lines.clear(); self.discount.setValue(0); self.expenses.setValue(0); self.paid.setValue(0); self._render()
@@ -275,10 +289,9 @@ class PurchasesPage(QWidget):
             return
         total = self._totals()
         paid = min(self.paid.value(), total)
-        txt = self.pay_type.currentText()
-        payment_type = "cash" if txt == "نقدي" else ("credit" if txt == "آجل" else "partial")
-        if payment_type == "cash": paid = total
-        elif payment_type == "credit": paid = 0
+        # نوع الدفع يُستنتج من المدفوع وحده — بلا اختيار «طريقة الدفع»:
+        # كامل = نقدي، صفر = آجل، بينهما = جزئي.
+        payment_type = _payment_type_for(paid, total)
         lines = [(pid, it["qty"], it["price"]) for pid, it in self.lines.items()]
         try:
             inv_id, number, _t = create_purchase(self.con, self.supplier.currentData(), lines, paid=paid,

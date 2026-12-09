@@ -3,10 +3,10 @@
 
 لا توجد كلمة مرور افتراضية: يختار المستخدم اسم المستخدم وكلمة المرور
 الخاصين بحساب المدير أثناء الإعداد الأولي."""
-from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QLineEdit,
-                               QComboBox, QLabel, QScrollArea, QWidget,
-                               QHBoxLayout, QPushButton)
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QApplication, QWizard, QWizardPage, QVBoxLayout,
+                               QLineEdit, QComboBox, QLabel, QScrollArea,
+                               QWidget, QHBoxLayout, QPushButton)
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from ..config import BASE_CURRENCY, CURRENCIES, COLORS, currency_name
 from ..database import set_setting, get_setting
@@ -29,11 +29,38 @@ def _field_row(label_text, widget):
     return lay
 
 
-def _page_shell(page, content, extra=None):
+def _nav_row(wizard, last=False):
+    """صف أزرار المعالج داخل الصفحة نفسها — تحت آخر حقل مباشرة،
+    لا في آخر الشاشة: شريط أزرار QWizard المدمج مثبّت في أسفل
+    النافذة فيترك فراغاً كبيراً بين الحقول والأزرار في الصفحات
+    القصيرة؛ فأزرارنا هنا جزء من محتوى الصفحة: السابق يميناً،
+    التالي/إنهاء في المنتصف، إلغاء يساراً — كما كانت — لكنها
+    تجلس تحت آخر حقل مباشرة، وتحت الأزرار يأتي تذييل المطور.
+    الأزرار كحلية كزر الدخول (نمط QWizard ينطبق عليها لأنها
+    أبناء للمعالج)."""
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    row.addStretch(1)
+    back = QPushButton("السابق")
+    back.clicked.connect(wizard.back)
+    nxt = QPushButton("إنهاء الإعداد" if last else "التالي")
+    nxt.clicked.connect(wizard.accept if last else wizard.next)
+    cancel = QPushButton("إلغاء")
+    cancel.clicked.connect(wizard.reject)
+    row.addWidget(back)
+    row.addWidget(nxt)
+    row.addWidget(cancel)
+    row.addStretch(1)
+    return row, back
+
+
+def _page_shell(page, content, extra=None, nav=None):
     """هيكل الصفحة: شريط العلامة الكحلي كامل العرض + جسم عاجي داخل منطقة
     تمرير عمودية — المحتوى يتمدد للأسفل بدل أن يتداخل أو يُقصّ مهما
-    كانت الخطوط أعرض على ويندوز. العنوان والوصف والمحتوى وتذييل
-    المطور — كشاشة الدخول تماماً."""
+    كانت الخطوط أعرض على ويندوز. الترتيب من الأعلى: العنوان والوصف،
+    الحقول، الملاحظة، صف الأزرار، ثم تذييل المطور تحت الأزرار —
+    بلا فاصل مرن يدفع الأزرار والنصوص لآخر الشاشة: كل شيء يجلس
+    تحت آخر حقل مباشرة بشكل موزون."""
     outer = QVBoxLayout()
     outer.setContentsMargins(0, 0, 0, 0)
     outer.setSpacing(0)
@@ -54,7 +81,8 @@ def _page_shell(page, content, extra=None):
     if extra is not None:
         extra.setWordWrap(True)
         body.addWidget(extra)
-    body.addStretch()
+    if nav is not None:
+        body.addLayout(nav)
     body.addWidget(developer_credit_footer())
     scroll.setWidget(body_widget)
     outer.addWidget(scroll)
@@ -89,11 +117,15 @@ class SetupWizard(QWizard):
         self.con = con
         self.setWindowTitle("معالج الإعداد الأولي")
         self.setLayoutDirection(Qt.RightToLeft)
-        # نافذة أكبر بكثير من قبل (760×660): صفحة حساب المدير وحدها
-        # تحتاج 4 حقول كبيرة + ملاحظة + تذييل، وخطوط ويندوز أعرض من
-        # لينكس — الحجم القديم 640×500 كان يضغط الصفحة حتى تداخلت حقولها.
-        self.setMinimumSize(760, 660)
-        self.resize(760, 660)
+        # النافذة تضيق وتلائم محتوى كل صفحة: الصفحات مختلفة الطول
+        # (المحل حقان، الطابعات 3 حقول، المدير 4 حقول + ملاحظة)؛
+        # ارتفاع ثابت 660 كان يترك فراغاً كبيراً أسفل الصفحات
+        # القصيرة. الحد الأدنى 440 يكفي أقصر صفحة، والأقصى هو
+        # المساحة المتاحة فعلاً (دون شريط المهام): صفحة المدير بخطوط
+        # السمة تحتاج ~717px، و660 الثابت كان يجبرها على التمرير.
+        self.setMinimumSize(760, 440)
+        self.setMaximumHeight(QApplication.primaryScreen().availableGeometry().height())
+        self.resize(760, 600)
         # بلا زر افتراضي: زر «التالي» الافتراضي كان يبتلع Enter في أي خانة
         # فيقفز للصفحة التالية بدل المشي للخانة التالية — وهذا بالضبط ما
         # اشتكى منه شُهدي («الانتر شكلو للتنفيذ فقط»). بلا زر افتراضي،
@@ -123,7 +155,9 @@ class SetupWizard(QWizard):
         if _idx >= 0:
             self.currency.setCurrentIndex(_idx)
         c1.addLayout(_field_row("العملة الأساسية:", self.currency))
-        _page_shell(p1, c1)
+        _nav1, _back1 = _nav_row(self)
+        _back1.setEnabled(False)  # لا «سابق» في أول صفحة
+        _page_shell(p1, c1, nav=_nav1)
         self.addPage(p1)
 
         p2 = _Page("الطابعات", "الطابعات وتذييل الفاتورة — يمكن تركها فارغة")
@@ -135,7 +169,8 @@ class SetupWizard(QWizard):
         c2.addLayout(_field_row("طابعة A4:", self.a4))
         self.footer = QLineEdit(get_setting(con, "receipt_footer", "شكراً لتعاملكم معنا"))
         c2.addLayout(_field_row("تذييل الفاتورة:", self.footer))
-        _page_shell(p2, c2)
+        _nav2, _back2 = _nav_row(self)
+        _page_shell(p2, c2, nav=_nav2)
         self.addPage(p2)
 
         p3 = _Page("حساب المدير", "لا توجد كلمة مرور افتراضية — اختر بياناتك")
@@ -154,28 +189,40 @@ class SetupWizard(QWizard):
         self.admin_password2.setEchoMode(QLineEdit.Password)
         self.admin_password2.setPlaceholderText("تأكيد كلمة المرور")
         c3.addLayout(_field_row("تأكيد كلمة المرور:", self.admin_password2))
-        _page_shell(p3, c3, QLabel("احفظ اسم المستخدم وكلمة المرور في مكان آمن — لا يمكن استرجاعهما من البرنامج."))
+        _page_shell(p3, c3, QLabel("احفظ اسم المستخدم وكلمة المرور في مكان آمن — لا يمكن استرجاعهما من البرنامج."),
+                    nav=_nav_row(self, last=True)[0])
         self.addPage(p3)
 
-        # نصوص الأزرار عبر setButtonText حصراً — setText المباشر على الزر
-        # يعيد QWizard كتابته عند تغيير الصفحة فيعود الإنجليزي.
+        # نصوص الأزرار المدمجة عربية أيضاً عبر setButtonText حصراً
+        # (setText المباشر على الزر يعيد QWizard كتابته عند تغيير
+        # الصفحة فيعود الإنجليزي) — وإن كانت الأزرار مخفية، فالنصوص
+        # اللاتينية الافتراضية («< &Back») تظهر في فحص العربية.
         self.setButtonText(QWizard.FinishButton, "إنهاء الإعداد")
         self.setButtonText(QWizard.NextButton, "التالي")
         self.setButtonText(QWizard.BackButton, "السابق")
         self.setButtonText(QWizard.CommitButton, "تأكيد")
         self.setButtonText(QWizard.CancelButton, "إلغاء")
+        # زر المساعدة أيضاً — استدعاؤه في _hide_builtin_buttons ينشئه
+        # (QWizard ينشئ الأزرار عند أول طلب) فيظهر نصه الافتراضي
+        # الإنجليزي «&Help» في فحص العربية إن لم يُعرَّب.
+        self.setButtonText(QWizard.HelpButton, "مساعدة")
 
-        # المحاذاة في كل شيء حتى الأزرار: تخطيط أزرار QWizard فيه فاصل
-        # مرن في البداية فقط فيدفع الأزرار كلها لليسار (مجموعة الأزرار
-        # كانت تبدأ من x=11 في نافذة 760 بينما المنتصف 380)؛ نضيف
-        # فاصلاً مرناً في النهاية فيتوسط صف الأزرار في أي عرض.
-        for _lay in self.findChildren(QHBoxLayout):
-            _has_btn = any(
-                isinstance(_lay.itemAt(i).widget(), QPushButton)
-                for i in range(_lay.count()))
-            if _has_btn:
-                _lay.addStretch(1)
-                break
+        # أزرار QWizard المدمجة مخفية تماماً: صف الأزرار الآن داخل
+        # كل صفحة (تحت آخر حقل) فلا حاجة لشريط الأزرار المثبّت في
+        # أسفل النافذة — إخفاؤها يلغي الفراغ السفلي معه. نصوص
+        # الأزرار عُيّنت مباشرة على أزرارنا فلا setButtonText.
+        # setButtonLayout([]) يلغي مساحة شريط الأزرار نفسه (58px
+        # فراغاً أسفل التذييل حتى مع الأزرار مخفية)؛ والإخفاء
+        # الصريح أدناه يبقي الأزرار غير ظاهرة.
+        self.setButtonLayout([])
+        # ملاحظة: QWizard يُعيد إظهار أزراره المدمجة عند كل تغيير صفحة،
+        # فإخفاؤها مرة واحدة في __init__ لا يكفي — تُخفى عند كل تغيير
+        # صفحة، ومؤجلاً (singleShot) بعد تحديثات QWizard الداخلية،
+        # وعند كل ظهور للنافذة.
+        self._hide_builtin_buttons()
+        # ارتفاع النافذة يلائم كل صفحة عند الانتقال إليها، وتتمركز
+        # داخل مساحة الشاشة المتاحة (دون شريط المهام).
+        self.currentIdChanged.connect(self._on_page_changed)
 
         # Enter يمشي بين الخانات وآخر خانة تنفذ — كما في شاشة الدخول تماماً:
         # في صفحة المحل والطابعات ينتقل للصفحة التالية، وفي حساب المدير
@@ -185,6 +232,65 @@ class SetupWizard(QWizard):
         chain_enter([self.thermal, self.a4, self.footer], final=self.next)
         chain_enter([self.admin_name, self.admin_username,
                      self.admin_password, self.admin_password2], final=self.accept)
+        self._fit_height()
+
+    def _hide_builtin_buttons(self):
+        for _btn in (QWizard.NextButton, QWizard.BackButton,
+                     QWizard.FinishButton, QWizard.CancelButton,
+                     QWizard.CommitButton, QWizard.HelpButton):
+            _b = self.button(_btn)
+            if _b is not None:
+                _b.hide()
+
+    def _on_page_changed(self, _id):
+        self._hide_builtin_buttons()
+        QTimer.singleShot(0, self._hide_builtin_buttons)
+        self._fit_height()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._hide_builtin_buttons()
+        # بعد الظهور تتغير مقاسات التخطيط الفعلية عن تقدير __init__ —
+        # أعد الملاءمة هنا (مع التصحيح الذاتي لشريط التمرير).
+        self._fit_height()
+
+    def _fit_height(self):
+        """ارتفاع النافذة يلائم الصفحة الحالية، متمركزة داخل مساحة
+        الشاشة المتاحة (دون شريط المهام) — فلا فراغ كبير أسفل
+        الصفحات القصيرة، ولا شريط مهام يغطي الأزرار أبداً: كل
+        صفحة بطولها (المحل حقان، الطابعات 3 حقول، المدير 4 حقول
+        + ملاحظة)، والأزرار والنصوص تحت آخر حقل مباشرة في كل صفحة."""
+        page = self.currentPage()
+        if page is None:
+            return
+        scroll = page.findChild(QScrollArea)
+        body = scroll.widget() if scroll is not None else None
+        content_h = body.sizeHint().height() if body is not None else 480
+        band = page.layout().itemAt(0).widget() if page.layout() else None
+        band_h = band.sizeHint().height() if band is not None else 110
+        avail = QApplication.primaryScreen().availableGeometry()
+        # السقف هو المساحة المتاحة فعلاً (الشاشة ناقص شريط المهام) لا
+        # 660 ثابتاً: صفحة المدير بخطوط السمة تحتاج ~717px، و660 كان
+        # يجبرها على التمرير 57px على لابتوبه (768px). الثابت +8 فقط
+        # لأن التصحيح الذاتي أدناه يكبّر بالمقدار الدقيق عند الحاجة —
+        # و+48 كان يترك 58px فراغاً أسفل التذييل في كل صفحة.
+        height = max(440, min(content_h + band_h + 8, avail.height()))
+        width = self.width() or 760
+        self.resize(width, height)
+        self.move(avail.x() + (avail.width() - width) // 2,
+                  avail.y() + (avail.height() - height) // 2)
+        # تصحيح ذاتي: بعد استقرار التخطيط، إن بقي شريط تمرير عمودي
+        # (مقاسات الخطوط الفعلية أكبر من التقدير) فكبّر النافذة بمقدار
+        # التمرير حتى السقف — فلا يظهر شريط تمرير أبداً في المعالج.
+        if self.isVisible() and scroll is not None:
+            QApplication.processEvents()
+            extra = scroll.verticalScrollBar().maximum()
+            if extra > 0:
+                height2 = min(height + extra + 6, avail.height())
+                if height2 > height:
+                    self.resize(width, height2)
+                    self.move(avail.x() + (avail.width() - width) // 2,
+                              avail.y() + (avail.height() - height2) // 2)
 
     def keyPressEvent(self, event):
         # Enter في حقل لا يضغط أي زر إطلاقاً: QWizard يجعل زر «إنهاء

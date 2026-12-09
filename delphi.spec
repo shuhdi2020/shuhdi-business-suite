@@ -8,15 +8,26 @@ r"""PyInstaller spec — نظام التاجر للتجارة والمحاسبة
 الاسم التجاري: التاجر (Tajer) — بلا شعار بعد (الشعار يُركَّب لاحقاً).
 """
 from pathlib import Path
+import os
 
 block_cipher = None
 ROOT = Path(SPECPATH)
+
+# ترجمة Qt العربية (qtbase_ar.qm) داخل الـ EXE صراحةً — بلا هذا الملف تبقى
+# حوارات Qt الجاهزة (إعداد الصفحة...) إنجليزية؛ خطافات PySide6 تجمع
+# الترجمات عادةً، وهذا يضمن وجود الملف حتى لو تغيّر سلوك الخطافات.
+try:
+    import PySide6
+    _qt_ar = os.path.join(os.path.dirname(PySide6.__file__), "Qt", "translations", "qtbase_ar.qm")
+    _qt_ar_datas = [(_qt_ar, os.path.join("PySide6", "Qt", "translations"))] if os.path.exists(_qt_ar) else []
+except Exception:
+    _qt_ar_datas = []
 
 a = Analysis(
     ["main.py"],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[],
+    datas=_qt_ar_datas,
     hiddenimports=[
         # صفحات الواجهة مستوردة استيراداً ثابتاً في main_window، لكنها تُذكر هنا
         # أيضاً احتياطاً حتى يضمّها PyInstaller في الـ EXE دون أي استثناء

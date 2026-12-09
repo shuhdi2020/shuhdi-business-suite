@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """بطاقة الصنف — كما في نظام دلفي للتجارة: أسعار متعددة (قطاعي/دستة/عبوة/جملة)،
-الشركة، عدد القطع في العبوة، نكهات لكل نكهة باركودها، وطباعة باركود.
+عدد القطع في العبوة، نكهات لكل نكهة باركودها، وطباعة باركود.
 التنبيه بالألوان: الكمية عند حد الطلب أو تحته بالأحمر، والقريبة منه بالكهرماني."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
                                QDialog, QFormLayout, QHeaderView, QScrollArea)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from ..services import create_product, update_product, add_flavor, list_flavors, delete_flavor
+from ..services import create_product, update_product, set_product_qty, add_flavor, list_flavors, delete_flavor
 from ..config import BASE_CURRENCY, currency_decimals, COLORS, stock_ref_name
 from ..database import get_setting
 from .theme import fmt_money, section_label, align_numbers, fit_table, chain_enter, input_text, msg_error, msg_warn
@@ -58,13 +58,10 @@ class ProductDialog(QDialog):
             idx = self.category.findData(p["category_id"])
             if idx >= 0:
                 self.category.setCurrentIndex(idx)
-        self.company = QLineEdit(p.get("company") or "")
-        self.company.setPlaceholderText("مثال: شركة النيل")
         self.unit = QLineEdit(p.get("unit") or "قطعة")
         form.addRow("اسم الصنف:", self.name)
         form.addRow("الباركود:", self.barcode)
         form.addRow("التصنيف:", self.category)
-        form.addRow("الشركة:", self.company)
         form.addRow("الوحدة:", self.unit)
         clay.addLayout(form)
 
@@ -108,12 +105,8 @@ class ProductDialog(QDialog):
         self.qty = QDoubleSpinBox()
         self.qty.setRange(0, 10 ** 9)
         self.qty.setValue(p.get("qty") or 0)
-        if product:
-            # الكمية لا تُحفظ من بطاقة الصنف عند التعديل (حركتها عبر
-            # الفواتير والجرد فقط) — فتُعرض للقراءة فقط حتى لا يظن
-            # المستخدم أن تعديلها هنا يغيّر المخزون.
-            self.qty.setReadOnly(True)
-            self.qty.setToolTip("الكمية الحالية — تتغير عبر فواتير الشراء والبيع والجرد فقط")
+        # الكمية قابلة للتعديل حتى عند التعديل — زر الحفظ يحفظها عبر
+        # set_product_qty (يقيّد الفرق حركة «تعديل يدوي» في سجل الصنف).
         self.reorder = QDoubleSpinBox()
         self.reorder.setRange(0, 10 ** 9)
         self.reorder.setValue(p.get("reorder_level") or 0)
@@ -167,7 +160,7 @@ class ProductDialog(QDialog):
             avail_h = 800
         self.resize(560, max(420, min(720, avail_h - 60)))
         # Enter ينقّل بين الخانات وآخر خانة تحفظ — بلا فأرة (التصنيف قائمة، يُتخطى)
-        chain_enter([self.name, self.barcode, self.company, self.unit, self.buy, self.sell,
+        chain_enter([self.name, self.barcode, self.unit, self.buy, self.sell,
                      self.dozen, self.pack, self.pack_qty, self.wholesale, self.qty, self.reorder],
                     final=self._save)
         if product:
@@ -260,7 +253,6 @@ class ProductDialog(QDialog):
             "name": self.name.text().strip(),
             "barcode": self.barcode.text().strip() or None,
             "category_id": self.category.currentData(),
-            "company": self.company.text().strip(),
             "unit": self.unit.text().strip() or "قطعة",
             "purchase_price": self.buy.value(),
             "sale_price": self.sell.value(),
@@ -278,6 +270,8 @@ class ProductDialog(QDialog):
         try:
             if self.product:
                 update_product(self.con, self.product["id"], **self._fields())
+                # زر الحفظ يحفظ الكمية أيضاً: الفرق يُقيَّد «تعديل يدوي».
+                set_product_qty(self.con, self.product["id"], self.qty.value())
             else:
                 create_product(self.con, qty=self.qty.value(), **self._fields())
         except Exception as e:
@@ -306,7 +300,7 @@ class InventoryPage(QWidget):
 
         top = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("ابحث بالاسم أو الباركود أو الشركة…")
+        self.search.setPlaceholderText("ابحث بالاسم أو الباركود…")
         self.search.textChanged.connect(self.refresh)
         self.cat_filter = QComboBox()
         self.cat_filter.addItem("كل التصنيفات", None)
@@ -326,8 +320,8 @@ class InventoryPage(QWidget):
         top.addWidget(b_cat)
         lay.addLayout(top)
 
-        self.table = QTableWidget(0, 9)
-        self.table.setHorizontalHeaderLabels(["الصنف", "الشركة", "الباركود", "سعر الشراء",
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(["الصنف", "الباركود", "سعر الشراء",
                                               "سعر البيع", "سعر الدستة", "سعر العبوة",
                                               "الكمية", "حد إعادة الطلب"])
         self.table.setMaximumHeight(380)
@@ -362,9 +356,9 @@ class InventoryPage(QWidget):
         self.cat_filter.blockSignals(False)
         q = self.search.text().strip()
         sql = ("SELECT p.*, COALESCE(c.name,'') cat FROM products p LEFT JOIN categories c ON c.id=p.category_id "
-               "WHERE p.active=1 AND (p.name LIKE ? OR p.barcode LIKE ? OR p.company LIKE ? "
+               "WHERE p.active=1 AND (p.name LIKE ? OR p.barcode LIKE ? "
                "OR EXISTS (SELECT 1 FROM product_flavors f WHERE f.product_id=p.id AND f.barcode LIKE ?))")
-        params = [f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"]
+        params = [f"%{q}%", f"%{q}%", f"%{q}%"]
         if self.cat_filter.currentData() is not None:
             sql += " AND p.category_id=?"
             params.append(self.cat_filter.currentData())
@@ -372,23 +366,27 @@ class InventoryPage(QWidget):
         cur = self._cur()
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            vals = [r["name"], r["company"] or "", r["barcode"] or "",
+            vals = [r["name"], r["barcode"] or "",
                     fmt_money(r["purchase_price"], cur), fmt_money(r["sale_price"], cur),
                     fmt_money(r["dozen_price"] or 0, cur), fmt_money(r["pack_price"] or 0, cur),
                     str(r["qty"]), str(r["reorder_level"])]
             for j, v in enumerate(vals):
-                self.table.setItem(i, j, QTableWidgetItem(str(v)))
+                it = QTableWidgetItem(str(v))
+                # الجدول للعرض فقط — خلية قابلة للكتابة بلا حفظ كانت توهم
+                # المستخدم أن تعديلها يغيّر المخزون ثم يرجع صفراً.
+                it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(i, j, it)
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
             # تنبيه الألوان: الكمية عند الحد أو تحته بالأحمر، والقريبة منه بالكهرماني.
             qty, reord = r["qty"] or 0, r["reorder_level"] or 0
-            cell = self.table.item(i, 7)
+            cell = self.table.item(i, 6)
             if reord > 0 and qty <= reord:
                 cell.setBackground(QColor(COLORS["red_bg"]))
                 cell.setForeground(QColor(COLORS["red"]))
             elif reord > 0 and qty <= reord * 1.5:
                 cell.setBackground(QColor(COLORS["amber_bg"]))
                 cell.setForeground(QColor(COLORS["amber"]))
-        align_numbers(self.table, (3, 4, 5, 6, 7, 8))
+        align_numbers(self.table, (2, 3, 4, 5, 6, 7))
         align_numbers(self.mov, (2, 3))
         fit_table(self.table, 0)
         fit_table(self.mov, 4)
@@ -446,6 +444,8 @@ class InventoryPage(QWidget):
         self.mov.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, v in enumerate([r["created_at"], stock_ref_name(r["ref_type"]), str(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
-                self.mov.setItem(i, j, QTableWidgetItem(str(v)))
+                it = QTableWidgetItem(str(v))
+                it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                self.mov.setItem(i, j, it)
         align_numbers(self.mov, (2, 3))
         fit_table(self.mov, 4)

@@ -51,6 +51,20 @@ def update_product(con, product_id, **fields):
     con.execute(f"UPDATE products SET {cols} WHERE id=?", (*sets.values(), product_id))
     con.commit()
 
+
+def set_product_qty(con, product_id, new_qty, user_id=None):
+    """ضبط كمية صنف يدوياً من بطاقة الصنف: الفرق يُقيَّد حركة مخزون
+    (ref_type='adjust' ← «تعديل يدوي») فيظهر في «حركة الصنف» ولا يضيع
+    السجل. يعيد الفرق المُقيَّد (0 إن لم تتغير الكمية)."""
+    p = con.execute("SELECT qty, avg_cost FROM products WHERE id=?", (product_id,)).fetchone()
+    if not p:
+        raise ValueError("الصنف غير موجود")
+    diff = round(new_qty - p["qty"], 3)
+    if diff:
+        _apply_stock(con, product_id, diff, p["avg_cost"], "adjust", None, user_id)
+        con.commit()
+    return diff
+
 def add_flavor(con, product_id, name, barcode=None):
     """نكهة/نوع فرعي للصنف بباركودها الخاص (مثل نكهات العصير في نظام دلفي)."""
     cur = con.cursor()
@@ -133,7 +147,7 @@ def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency=B
                 discount=0, cashbox_id=1, user_id=None, allow_credit=True, number=None):
     """lines: [(product_id, qty, price)] — البيع الآجل مسموح فقط إن allow_credit.
     يخصم المخزون، ويحسب COGS بالمتوسط المرجح وقت البيع (مخزّن في السطر ولا يتغير لاحقاً).
-    number: رقم فاتورة مخصص (مثل ترقيم نقطة البيع 97000001)؛ إن لم يُعطَ يُولَّد تلقائياً.
+    number: رقم فاتورة مخصص؛ إن لم يُعطَ يُولَّد تلقائياً متسلسلاً (000001…).
     paid = المدفوع نقداً — البيع نقدي فقط (لا بنوك ولا بطاقات: محل صغير، كاش بس)."""
     if not lines: raise ValueError("فاتورة البيع فارغة")
     subtotal = round(sum(q * p for _, q, p in lines), 3)

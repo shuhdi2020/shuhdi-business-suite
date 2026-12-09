@@ -147,6 +147,7 @@ def cash_move_kind_name(key):
 STOCK_REF_NAMES = {
     "purchase": "مشتريات", "sale": "مبيعات", "sale_return": "مرتجع بيع",
     "purchase_return": "مرتجع شراء", "inventory_count": "جرد",
+    "adjust": "تعديل يدوي",
 }
 
 
