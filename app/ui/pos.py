@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """نقطة البيع — على نمط نظام دلفي للتجارة (مواصفة الفيديو):
-- شريط أدوات: ف جديدة F8 | ع الحساب Ctrl+Q | فواتير معلقة F9 | تعديل السعر F2 |
-  تعديل كمية F3 | إدخال الكمية F6 | حذف صنف F12 | تحديث Ctrl+R | الطباعات F11 |
-  البطاقة F10 | ترحيل فاتورة F5 | طباعة F1
+- شريط أدوات (10 أزرار): جديدة F8 | على الحساب Ctrl+Q | معلقة F9 | السعر F2 |
+  الكمية F3 | حذف F12 | تحديث Ctrl+R | البطاقة F10 | ترحيل F5 | طباعة F1
+  (اختصارا F6 لتعديل الكمية وF11 للطباعة يعملان من لوحة المفاتيح بلا زر ظاهر)
 - رأس الفاتورة: رقم فاتورة (ترقيم 97000001…)، العميل بإكمال تلقائي، ملاحظات.
 - جدول أصناف الفاتورة بتسعة أعمدة بعربي واضح.
 - شبكة أصناف سريعة مرقمة 00–31، ولوحة إجماليات (خصم/إجمالي/مدفوع/متبقي).
@@ -108,7 +108,7 @@ class POSPage(QWidget):
         # المحتوى داخل منطقة تمرير حتى لا يُقصّ على الشاشات القصيرة
         content = QWidget()
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(6, 8, 6, 8)
         lay.setSpacing(8)
         title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
 
@@ -146,7 +146,7 @@ class POSPage(QWidget):
         head.addWidget(self.sale_kind, 0, 1)
         head.addWidget(QLabel("العميل:"), 0, 2)
         self.customer_edit = QLineEdit()
-        self.customer_edit.setPlaceholderText("اكتب اسم العميل (إكمال تلقائي)…")
+        self.customer_edit.setPlaceholderText("اسم العميل…")
         self.customer_edit.textChanged.connect(self._on_customer_text)
         # Enter في العميل ينزل للقارئ مباشرة — بلا فأرة
         self.customer_edit.returnPressed.connect(lambda: self.barcode.setFocus())
@@ -185,9 +185,12 @@ class POSPage(QWidget):
 
         # الوسط: شبكة الأصناف السريعة + لوحة الإجماليات
         mid = QHBoxLayout()
-        mid.setSpacing(10)
+        mid.setSpacing(6)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        # حد أدنى 3 أعمدة للأصناف السريعة (3×110 + فواصل) حتى في شاشة 1024
+        scroll.setMinimumWidth(322)
+        self._quick_scroll = scroll
         grid_wrap = QWidget()
         self.grid = QGridLayout(grid_wrap)
         scroll.setWidget(grid_wrap)
@@ -205,7 +208,7 @@ class POSPage(QWidget):
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
         self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
-        self.total_big.setStyleSheet(f"font-size: 32px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 8px; border-radius: 3px;")
+        self.total_big.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 8px; border-radius: 3px;")
         totals.addWidget(self.total_big)
         # التسمية فوق الخانة بدل بادئة طويلة داخلها — اللوحة أضيق فتناسب
         # الشاشات الصغيرة، والرقم يبقى كبيراً واضحاً.
@@ -222,7 +225,7 @@ class POSPage(QWidget):
         self.remain_label = QLabel(f"المتبقي: {fmt_money(0, self._cur())}")
         self.remain_label.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
-        quick = QHBoxLayout()
+        quick = FlowLayout()
         # أزرار الدفع السريع نسبية للإجمالي: المبلغ الدقيق + التقريب لأعلى
         # لأقرب 100 / 500 / 1000 — لا مبالغ مقطوعة ثابتة.
         self._quick_btns = {}
@@ -239,7 +242,7 @@ class POSPage(QWidget):
         b_pad.clicked.connect(self._keypad_paid)
         quick.addWidget(b_pad)
         totals.addLayout(quick)
-        actions = QHBoxLayout()
+        actions = FlowLayout()
         b_post = QPushButton("ترحيل فاتورة  F5")
         b_post.setObjectName("gold")
         b_post.clicked.connect(self._confirm)
@@ -306,6 +309,9 @@ class POSPage(QWidget):
             b.setMinimumSize(110, 64)
             b.clicked.connect(lambda _c, row=dict(r): self._add_to_cart(row))
             self.grid.addWidget(b, i // 5, i % 5)
+        # بلا أصناف سريعة تُخفى اللوحة كلها بدل مستطيل أزرق فارغ
+        if hasattr(self, "_quick_scroll"):
+            self._quick_scroll.setVisible(bool(rows))
 
     # ---------- السلة ----------
     def _price_for_customer(self, product):
