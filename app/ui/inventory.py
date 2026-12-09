@@ -78,6 +78,20 @@ class ProductDialog(QDialog):
         form2.addRow("عدد القطع في العبوة:", self.pack_qty)
         form2.addRow("سعر الجملة:", self.wholesale)
         lay.addLayout(form2)
+        # الأسعار المشتقة ذكية: سعر الدستة = سعر البيع × 12، وسعر العبوة =
+        # سعر البيع × عدد القطع في العبوة — تُحسب تلقائياً لحظة كتابة سعر
+        # البيع، وإن عدّل المستخدم أحدها يدوياً يتوقف البرنامج عن حسابه
+        # في هذه النافذة ويحترم تعديله. سعر الجملة يدوي دائماً (لا معادلة له).
+        self._auto = False
+        self._dozen_touched = False
+        self._pack_touched = False
+        self.sell.valueChanged.connect(self._on_sell_changed)
+        self.pack_qty.valueChanged.connect(self._on_pack_qty_changed)
+        self.dozen.valueChanged.connect(self._on_dozen_edited)
+        self.pack.valueChanged.connect(self._on_pack_edited)
+        hint = QLabel("سعر الدستة وسعر العبوة يُحسبان تلقائياً من سعر البيع — ويمكنك تعديلهما يدوياً.")
+        hint.setStyleSheet(f"color: {COLORS['muted']}; font-size: 12px;")
+        lay.addWidget(hint)
 
         # --- المخزون ---
         lay.addWidget(section_label("المخزون"))
@@ -129,6 +143,36 @@ class ProductDialog(QDialog):
         b_print.clicked.connect(self._print_barcode)
         brow.addWidget(b_print)
         lay.addLayout(brow)
+
+    def _set_auto(self, box, value):
+        """يضبط قيمة مشتقة برمجياً دون اعتبارها تعديلاً يدوياً من المستخدم."""
+        self._auto = True
+        try:
+            box.setValue(value)
+        finally:
+            self._auto = False
+
+    def _on_sell_changed(self, value):
+        if self._auto:
+            return
+        if not self._dozen_touched:
+            self._set_auto(self.dozen, value * DOZEN_QTY)
+        if not self._pack_touched and self.pack_qty.value() > 0:
+            self._set_auto(self.pack, value * self.pack_qty.value())
+
+    def _on_pack_qty_changed(self, value):
+        if self._auto:
+            return
+        if not self._pack_touched and value > 0:
+            self._set_auto(self.pack, self.sell.value() * value)
+
+    def _on_dozen_edited(self, _value):
+        if not self._auto:
+            self._dozen_touched = True
+
+    def _on_pack_edited(self, _value):
+        if not self._auto:
+            self._pack_touched = True
 
     def _refresh_flavors(self):
         rows = list_flavors(self.con, self.product["id"])
