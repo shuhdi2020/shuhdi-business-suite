@@ -109,13 +109,17 @@ class AboutDialog(QDialog):
         self.con = con
         self.setWindowTitle("حول")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedSize(420, 220)
+        self.setFixedSize(420, 250)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("التاجر — نظام تجارة ومحاسبة — يعمل دون إنترنت."))
         lay.addWidget(QLabel(f"الإصدار: {VERSION}"))
         _cur = get_setting(con, "base_currency", BASE_CURRENCY) if con is not None else BASE_CURRENCY
         lay.addWidget(QLabel(f"العملة الأساسية: {currency_label(_cur)}."))
         lay.addWidget(QLabel("الشعار: يُركَّب لاحقاً."))
+        dev = QLabel('تطوير وتصميم: شُهدي حيدر — الدعم الفني: '
+                     '<a href="https://wa.me/249928251520">0928251520</a>')
+        dev.setOpenExternalLinks(True)
+        lay.addWidget(dev)
         btn = QPushButton("إغلاق")
         btn.clicked.connect(self.accept)
         lay.addWidget(btn)
