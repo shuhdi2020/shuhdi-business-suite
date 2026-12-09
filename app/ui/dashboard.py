@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                QDateEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QGridLayout, QGroupBox, QFrame, QScrollArea)
-from PySide6.QtGui import QPainter, QColor, QPen
+from PySide6.QtGui import QPainter, QColor, QPen, QFont
 from PySide6.QtCore import Qt, QDate
 from ..config import COLORS, BASE_CURRENCY, currency_label
 from ..database import get_setting
@@ -18,7 +18,7 @@ class SalesChart(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.data = []  # [(label, value)]
-        self.setMinimumHeight(180)
+        self.setMinimumHeight(200)
 
     def set_data(self, data):
         self.data = data or []
@@ -28,19 +28,33 @@ class SalesChart(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if not self.data:
+            p.setPen(QPen(QColor(COLORS["muted"])))
+            p.setFont(QFont(p.font().family(), 14))
             p.drawText(self.rect(), Qt.AlignCenter, "لا توجد مبيعات في هذه الفترة")
             return
         mx = max(v for _, v in self.data) or 1
         w, h = self.width(), self.height()
         n = len(self.data)
+        # خطوط أفقية خفيفة للقراءة
+        p.setPen(QPen(QColor(COLORS["grey"]), 1))
+        for k in range(1, 4):
+            y = 10 + (h - 50) * k // 4
+            p.drawLine(10, y, w - 10, y)
         bw = max(10, (w - 20) // n - 8)
+        bold = QFont(p.font().family(), 12, QFont.Bold)
+        plain = QFont(p.font().family(), 12)
         for i, (label, value) in enumerate(self.data):
             bh = int((h - 50) * value / mx)
             x = 10 + i * (bw + 8)
-            p.setBrush(QColor(COLORS["royal"])); p.setPen(Qt.NoPen)
-            p.drawRect(x, h - 30 - bh, bw, bh)
-            p.setPen(QPen(QColor(COLORS["text"])))
+            # أعلى عمود (أعلى مبيعات) كحلي للتمييز، والباقي أزرق مخملي
+            p.setBrush(QColor(COLORS["navy"] if value == mx else COLORS["royal"]))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(x, h - 30 - bh, bw, bh, 4, 4)
+            p.setPen(QPen(QColor(COLORS["navy"])))
+            p.setFont(bold)
             p.drawText(x - 4, h - 30 - bh - 4, bw + 8, 14, Qt.AlignCenter, f"{value:,.0f}")
+            p.setPen(QPen(QColor(COLORS["muted"])))
+            p.setFont(plain)
             p.drawText(x - 4, h - 26, bw + 8, 20, Qt.AlignCenter, label)
 
 
@@ -53,8 +67,8 @@ class SummaryPanel(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(10)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(12)
 
         # ملخص اليوم في صندوق أبيض
         summary = QGroupBox("ملخص اليوم")
@@ -74,7 +88,7 @@ class SummaryPanel(QWidget):
         bar.addWidget(btn); bar.addStretch()
         sbox.addLayout(bar)
         grid = QGridLayout()
-        grid.setSpacing(8)
+        grid.setSpacing(12)
         self.cards = {}
         for i, key in enumerate(["sales_today", "gross_profit", "net_profit", "purchases",
                                  "expenses", "cash", "customers_debt", "suppliers_due"]):
@@ -135,8 +149,19 @@ class SummaryPanel(QWidget):
             d = {}
         cur = self.con.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()
         curr = cur["value"] if cur else BASE_CURRENCY
+        # ألوان قيم البطاقات حسب معناها المالي: ربح أخضر، خسارة/مصروف أحمر،
+        # مبيعات وصندوق كحلي، ديون العملاء كهرماني، مستحقات الموردين أحمر.
+        value_colors = {"sales_today": COLORS["navy"], "gross_profit": COLORS["green"],
+                        "purchases": COLORS["muted"], "expenses": COLORS["red"],
+                        "cash": COLORS["navy"], "customers_debt": "#B7791F",
+                        "suppliers_due": COLORS["red"]}
         for key, val in self.cards.items():
             val.setText(fmt_money(d.get(key, 0), curr))
+            if key == "net_profit":
+                color = COLORS["green"] if (d.get(key, 0) or 0) >= 0 else COLORS["red"]
+            else:
+                color = value_colors[key]
+            val.setStyleSheet(f"color: {color};")
         # بيانات الرسم: مبيعات يومية
         rows = self.con.execute(
             "SELECT date, SUM(total) t FROM sales_invoices WHERE date BETWEEN ? AND ? AND status='posted' GROUP BY date ORDER BY date",
@@ -158,7 +183,12 @@ class SummaryPanel(QWidget):
         self.inv_table.setRowCount(len(invs))
         for i, r in enumerate(invs):
             for j, v in enumerate([r["number"], r["date"], r["cust"], fmt_money(r["total"], curr), fmt_money(r["remaining"], curr)]):
-                self.inv_table.setItem(i, j, QTableWidgetItem(str(v)))
+                cell = QTableWidgetItem(str(v))
+                # المتبقي غير الصفر: دين لم يُسدَّد بعد — بالأحمر ليلفت النظر فوراً
+                if j == 4 and (r["remaining"] or 0) > 0:
+                    cell.setForeground(QColor(COLORS["red"]))
+                    f = cell.font(); f.setBold(True); cell.setFont(f)
+                self.inv_table.setItem(i, j, cell)
         align_numbers(self.low_table, (1, 2))
         align_numbers(self.inv_table, (3, 4))
         fit_table(self.low_table, 0)
@@ -174,8 +204,8 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(12)
 
         # بطاقة المستخدم الحالية في الأعلى (مثل الأنظمة الكبيرة): الاسم والدور ظاهران بوضوح.
         self.user_card = QFrame()
@@ -185,11 +215,13 @@ class DashboardPage(QWidget):
         u_lay = QHBoxLayout(self.user_card)
         u_lay.setContentsMargins(14, 8, 14, 8)
         self.user_label = QLabel("")
-        self.user_label.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        self.user_label.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['navy']};")
         u_lay.addWidget(self.user_label)
         u_lay.addStretch()
         self.user_role = QLabel("")
-        self.user_role.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
+        self.user_role.setStyleSheet(
+            f"background: {COLORS['royal']}; color: white; font-size: 13px; "
+            "font-weight: bold; border-radius: 10px; padding: 4px 12px;")
         u_lay.addWidget(self.user_role)
         lay.addWidget(self.user_card)
 
@@ -217,16 +249,14 @@ class DashboardPage(QWidget):
         btns = QHBoxLayout()
         btns.addStretch()
         self.pos_btn = QPushButton("نقطة بيع")
-        self.pos_btn.setObjectName("gold")
+        self.pos_btn.setObjectName("posBtn")
         self.pos_btn.setMinimumSize(260, 84)
-        self.pos_btn.setStyleSheet("font-size: 22px; font-weight: bold;")
         self.pos_btn.clicked.connect(self._go_pos)
         btns.addWidget(self.pos_btn)
         btns.addSpacing(32)
         self.ret_btn = QPushButton("نقطة ترجيع")
-        self.ret_btn.setObjectName("danger")
+        self.ret_btn.setObjectName("retBtn")
         self.ret_btn.setMinimumSize(260, 84)
-        self.ret_btn.setStyleSheet("font-size: 22px; font-weight: bold;")
         self.ret_btn.clicked.connect(self._go_returns)
         btns.addWidget(self.ret_btn)
         btns.addStretch()

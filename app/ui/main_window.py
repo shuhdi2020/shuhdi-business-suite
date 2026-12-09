@@ -231,9 +231,12 @@ class MainWindow(QMainWindow):
             f"المستخدم: {user.get('full_name') or user.get('username')} — الدور: {user.get('role')} — "
             f"العملة: {get_setting(con, 'base_currency', BASE_CURRENCY)}")
         self.setStatusBar(status)
-        # ساعة وتاريخ حيّان في شريط الحالة (مثل الأنظمة الكبيرة)، يتحدثان كل ثانية.
+        # ساعة وتاريخ حيّان في شريط الحالة (مثل الأنظمة الكبيرة)، يتحدثان كل ثانية —
+        # شارة كحلية بارزة بخط أبيض عريض حتى تُرى من بعيد.
         self._clock_label = QLabel(clock_text())
-        self._clock_label.setStyleSheet("font-weight: bold;")
+        self._clock_label.setStyleSheet(
+            f"background: {COLORS['navy']}; color: white; font-weight: bold; "
+            "font-size: 13px; border-radius: 10px; padding: 3px 12px;")
         status.addPermanentWidget(self._clock_label)
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._tick_clock)

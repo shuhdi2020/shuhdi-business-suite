@@ -107,6 +107,10 @@ def apply_theme(app):
     QPushButton#gold:hover {{ background: #27A468; }}
     QPushButton#danger {{ background: {c['red']}; border-color: #922B21; }}
     QPushButton#danger:hover {{ background: #D35446; }}
+    QPushButton#posBtn {{ background: {c['gold']}; color: {c['navy']}; border: 1px solid #C9A97E; border-radius: 8px; font-size: 22px; min-width: 226px; min-height: 68px; }}
+    QPushButton#posBtn:hover {{ background: {c['gold_light']}; }}
+    QPushButton#retBtn {{ background: white; color: {c['red']}; border: 2px solid {c['red']}; border-radius: 8px; font-size: 22px; min-width: 226px; min-height: 68px; }}
+    QPushButton#retBtn:hover {{ background: {c['red_bg']}; }}
     QPushButton#ghost {{ background: white; color: {c['royal_dark']}; border: 1px solid {c['royal']}; }}
     QPushButton#ghost:hover {{ background: {c['select_blue']}; }}
     QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit, QTextEdit {{
@@ -120,12 +124,12 @@ def apply_theme(app):
     QHeaderView::section:horizontal {{ border-left: 1px solid {c['royal_dark']}; }}
     QLabel#title {{ font-size: 22px; font-weight: bold; color: {c['navy']}; }}
     QLabel#section {{ font-size: 16px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
-    QLabel#cardValue {{ font-size: 24px; font-weight: bold; color: {c['navy']}; }}
+    QLabel#cardValue {{ font-size: 28px; font-weight: bold; color: {c['navy']}; }}
     QLabel#bigBalance {{ font-size: 26px; font-weight: bold; }}
     QLabel#cardLabel {{ font-size: 14px; color: {c['muted']}; }}
-    QFrame#card {{ background: white; border: 1px solid {c['grey']}; border-radius: 4px; }}
-    QGroupBox {{ background: white; border: 1px solid #9AA7B4; border-radius: 3px; margin-top: 12px; font-weight: bold; color: {c['royal_dark']}; }}
-    QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top right; padding: 2px 10px; color: {c['royal_dark']}; }}
+    QFrame#card {{ background: white; border: 1px solid {c['grey']}; border-top: 3px solid {c['gold']}; border-radius: 8px; }}
+    QGroupBox {{ background: white; border: 1px solid {c['grey']}; border-radius: 8px; margin-top: 12px; font-size: 16px; font-weight: bold; color: {c['royal_dark']}; }}
+    QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top right; padding: 4px 12px; color: {c['royal_dark']}; }}
     QListWidget {{ background: white; color: {c['text']}; border: 1px solid #9AA7B4; }}
     QListWidget::item {{ padding: 10px 12px; color: {c['text']}; border-bottom: 1px solid {c['light_grey']}; }}
     QListWidget::item:selected {{ background: {c['royal']}; color: white; font-weight: bold; }}
@@ -145,6 +149,8 @@ def stat_card(title, value, subtitle=""):
     frame = QFrame()
     frame.setObjectName("card")
     lay = QVBoxLayout(frame)
+    lay.setContentsMargins(14, 10, 14, 12)
+    lay.setSpacing(2)
     lab = QLabel(title); lab.setObjectName("cardLabel")
     val = QLabel(value); val.setObjectName("cardValue")
     lay.addWidget(lab); lay.addWidget(val)
