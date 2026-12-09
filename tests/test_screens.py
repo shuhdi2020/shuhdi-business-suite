@@ -410,10 +410,67 @@ class ScreensSmokeTestCase(unittest.TestCase):
             win.show_page(title)
             self.app.processEvents()
             page = win.pages[title]
+            # المنطقة الخارجية فقط تخضع لهامش الأمان (المناطق المتداخلة مثل
+            # شبكة الأصناف السريعة في نقطة البيع لها عرضها الخاص وتُقص داخلياً).
+            def _is_outer(sa):
+                p = sa.parentWidget()
+                while p is not None:
+                    if isinstance(p, QScrollArea):
+                        return False
+                    p = p.parentWidget()
+                return True
+            main_areas = [sa for sa in page.findChildren(QScrollArea) if _is_outer(sa)]
             for sa in page.findChildren(QScrollArea):
                 self.assertEqual(sa.horizontalScrollBar().maximum(), 0, title)
+            for sa in main_areas:
+                # هامش أمان 5 بكسل على الحد الأدنى للعرض: الخطوط على ويندوز
+                # أعرض قليلاً من لينكس، فالمحتوى يجب ألا يلامس حافة العرض
+                # إطلاقاً (تشغيل 24 فشل ببكسلين فقط في «الإعدادات» على
+                # ويندوز بينما نجح هنا). نستخدم الحد الأدنى لا الحجم
+                # المفضل: الجداول الواسعة (نقطة البيع) تُضغط داخلياً بلا قص.
+                self.assertLessEqual(sa.widget().minimumSizeHint().width(),
+                                     sa.viewport().width() - 5, title)
             self.assertLessEqual(page.minimumSizeHint().width(), win.stack.width(), title)
         win.close()
+
+    # -- 22. الاختصارات كلها شغالة فعلاً: ضغطة المفتاح نفسها تنفذ الفعل --
+    def test_function_keys_actually_fire(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        import app.ui.pos as pos_mod
+        from app.ui.pos import POSPage
+        orig_info = pos_mod.msg_info
+        pos_mod.msg_info = lambda *a, **k: None
+        try:
+            pos = POSPage(self.con, dict(ADMIN))
+            pos.show()
+            row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+            pos._add_to_cart(dict(row))
+            pos.paid.setValue(150)
+            pos.setFocus()
+            self.app.processEvents()
+            QTest.keyClick(pos, Qt.Key_F5)  # تأكيد البيع
+            self.app.processEvents()
+            self.assertIsNotNone(pos.last_invoice_id, "F5 لم يؤكد البيع")
+            pos._add_to_cart(dict(row))
+            QTest.keyClick(pos, Qt.Key_F8)  # فاتورة جديدة
+            self.app.processEvents()
+            self.assertEqual(pos.cart, {}, "F8 لم يبدأ فاتورة جديدة")
+            pos.close()
+        finally:
+            pos_mod.msg_info = orig_info
+        # بطاقة العميل: F8 إضافة
+        from app.ui.parties import _CustomerCard
+        card = _CustomerCard(self.con, dict(ADMIN))
+        card.show()
+        called = []
+        card._add = lambda: called.append(True)
+        card.setFocus()
+        self.app.processEvents()
+        QTest.keyClick(card, Qt.Key_F8)
+        self.app.processEvents()
+        self.assertEqual(called, [True], "F8 لم ينفذ الإضافة في بطاقة العميل")
+        card.close()
 
     # -- 21. الحاسبة احترافية: حساب صحيح بلا eval، وأزرار متساوية بلا قص --
     def test_calculator_professional(self):

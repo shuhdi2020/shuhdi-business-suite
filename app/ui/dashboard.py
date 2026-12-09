@@ -73,7 +73,9 @@ class SummaryPanel(QWidget):
         # ملخص اليوم في صندوق أبيض
         summary = QGroupBox("ملخص اليوم")
         sbox = QVBoxLayout(summary)
-        bar = QHBoxLayout()
+        # شريط الفترة متدفق: يلتف لصف ثانٍ على الشاشة الضيقة بدل أن يدفع
+        # الملخص أعرض من الشاشة (كان عرضه الأدنى 734 من 768 المتاحة).
+        bar = FlowLayout()
         self.period = QComboBox(); self.period.addItems(["اليوم", "هذا الشهر", "تخصيص"])
         self.period.currentTextChanged.connect(self._on_period)
         self.from_date = QDateEdit(QDate.currentDate())
@@ -85,7 +87,7 @@ class SummaryPanel(QWidget):
         bar.addWidget(QLabel("الفترة:")); bar.addWidget(self.period)
         bar.addWidget(QLabel("من:")); bar.addWidget(self.from_date)
         bar.addWidget(QLabel("إلى:")); bar.addWidget(self.to_date)
-        bar.addWidget(btn); bar.addStretch()
+        bar.addWidget(btn)
         sbox.addLayout(bar)
         # بطاقات الأرقام في تخطيط متدفق: 4 في الصف على الشاشة الواسعة،
         # وتلتف لصفين أو أقل على الشاشة الضيقة — بلا قص وبلا تمرير أفقي

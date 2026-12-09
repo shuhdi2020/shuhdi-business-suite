@@ -137,13 +137,15 @@ class _CustomerCard(QWidget):
                   self.b_refresh, self.b_close):
             tb.addWidget(b)
         lay.addLayout(tb)
-        # صف التصفية: بحث سريع + فترة + كشف حساب
-        srow = QHBoxLayout()
+        # صف التصفية: بحث سريع + فترة + كشف حساب — يلتف لصف ثانٍ على
+        # الشاشة الضيقة بدل أن يدفع المحتوى أعرض منها (كان عرضه الأدنى
+        # 758 يساوي عرض الشاشة تماماً بلا أي هامش).
+        srow = FlowLayout()
         srow.addWidget(QLabel("بحث:"))
         self.search = QLineEdit()
         self.search.setPlaceholderText("ابحث بالاسم أو الهاتف أو الرقم…")
         self.search.textChanged.connect(self.refresh)
-        srow.addWidget(self.search, 1)
+        srow.addWidget(self.search)
         srow.addWidget(QLabel("من:"))
         self.date_from = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day())); self.date_from.setDisplayFormat("yyyy-MM-dd")
         srow.addWidget(self.date_from)

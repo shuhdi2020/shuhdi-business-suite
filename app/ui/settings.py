@@ -30,6 +30,7 @@ except ImportError:
 try:
     from .theme import (has_perm, section_label, fit_table, input_number, input_text,
                           msg_error, msg_info, msg_warn, msg_confirm, pick_item)
+    from .flowlayout import FlowLayout
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -128,8 +129,11 @@ class SettingsWidget(QWidget):
         layout.addWidget(title)
 
         # ---- عام: صفان بدل صف واحد طويل — لا قص على الشاشة الضيقة ----
+        # الصفوف هنا FlowLayout: تلتف للسطر التالي بدل أن تدفع المحتوى
+        # أعرض من الشاشة (على ويندوز كانت الخطوط أعرض ببكسلين فظهر شريط
+        # تمرير أفقي في اختبار الملاءمة — الآن يستحيل أن يحدث).
         layout.addWidget(section_label("البيانات العامة:"))
-        row = QHBoxLayout()
+        row = FlowLayout()
         row.addWidget(QLabel("اسم المحل (اختياري):"))
         self.store_name = QLineEdit()
         row.addWidget(self.store_name)
@@ -137,9 +141,8 @@ class SettingsWidget(QWidget):
         self.base_currency = QComboBox()
         self.base_currency.currentIndexChanged.connect(self._on_currency_changed)
         row.addWidget(self.base_currency)
-        row.addStretch()
         layout.addLayout(row)
-        row2 = QHBoxLayout()
+        row2 = FlowLayout()
         self.currency_decimals_label = QLabel("")
         self.currency_decimals_label.setStyleSheet(f"color:{COLORS['muted']};")
         self.currency_decimals_label.setWordWrap(True)
@@ -147,7 +150,6 @@ class SettingsWidget(QWidget):
         self.save_general_btn = QPushButton("حفظ البيانات العامة")
         self.save_general_btn.clicked.connect(self._on_save_general)
         row2.addWidget(self.save_general_btn)
-        row2.addStretch()
         layout.addLayout(row2)
         layout.addWidget(QLabel("عبارة أسفل الفاتورة (تذييل الإيصال):"))
         self.receipt_footer = QLineEdit()
@@ -175,7 +177,7 @@ class SettingsWidget(QWidget):
 
         # ---- الطابعات ----
         layout.addWidget(section_label("الطابعات:"))
-        pr_row = QHBoxLayout()
+        pr_row = FlowLayout()
         pr_row.addWidget(QLabel("الطابعة الحرارية:"))
         self.thermal_printer = QComboBox()
         pr_row.addWidget(self.thermal_printer)
@@ -185,12 +187,11 @@ class SettingsWidget(QWidget):
         self.save_printers_btn = QPushButton("حفظ إعدادات الطابعة")
         self.save_printers_btn.clicked.connect(self._on_save_printers)
         pr_row.addWidget(self.save_printers_btn)
-        pr_row.addStretch()
         layout.addLayout(pr_row)
 
         # ---- إعدادات الفاتورة: حجم الورق والخط وما يظهر فيها ----
         layout.addWidget(section_label("إعدادات الفاتورة:"))
-        inv_row = QHBoxLayout()
+        inv_row = FlowLayout()
         inv_row.addWidget(QLabel("حجم الورق:"))
         self.invoice_size = QComboBox()
         self.invoice_size.addItem("حراري 80 مم", "thermal")
@@ -204,19 +205,17 @@ class SettingsWidget(QWidget):
         self.save_invoice_btn = QPushButton("حفظ إعدادات الفاتورة")
         self.save_invoice_btn.clicked.connect(self._on_save_invoice)
         inv_row.addWidget(self.save_invoice_btn)
-        inv_row.addStretch()
         layout.addLayout(inv_row)
-        inv_row2 = QHBoxLayout()
+        inv_row2 = FlowLayout()
         self.invoice_show_footer = QCheckBox("إظهار التذييل أسفل الفاتورة")
         inv_row2.addWidget(self.invoice_show_footer)
         self.invoice_show_datetime = QCheckBox("إظهار تاريخ ووقت الطباعة")
         inv_row2.addWidget(self.invoice_show_datetime)
-        inv_row2.addStretch()
         layout.addLayout(inv_row2)
 
         # ---- النسخ الاحتياطي ----
         layout.addWidget(section_label("النسخ الاحتياطي والاستعادة:"))
-        bk_row = QHBoxLayout()
+        bk_row = FlowLayout()
         self.auto_backup = QCheckBox("نسخ احتياطي تلقائي عند إغلاق البرنامج")
         self.auto_backup.stateChanged.connect(self._on_toggle_auto_backup)
         bk_row.addWidget(self.auto_backup)
@@ -226,7 +225,6 @@ class SettingsWidget(QWidget):
         self.restore_btn = QPushButton("استعادة نسخة احتياطية")
         self.restore_btn.clicked.connect(self._on_restore)
         bk_row.addWidget(self.restore_btn)
-        bk_row.addStretch()
         layout.addLayout(bk_row)
         self.backup_info = QLabel("")
         self.backup_info.setStyleSheet(f"color:{COLORS['muted']};")
