@@ -99,7 +99,7 @@ class PurchasesPage(QWidget):
             "LEFT JOIN suppliers s ON s.id=i.supplier_id ORDER BY i.id DESC LIMIT 15").fetchall()
         self.hist.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["number"], r["date"], r["sup"], fmt_money(r["total"]), fmt_money(r["remaining"])]):
+            for j, v in enumerate([r["number"], r["date"], r["sup"], fmt_money(r["total"], self._cur()), fmt_money(r["remaining"], self._cur())]):
                 self.hist.setItem(i, j, QTableWidgetItem(str(v)))
         align_numbers(self.results, (2, 3))
         align_numbers(self.table, (1, 2, 3))
@@ -166,8 +166,8 @@ class PurchasesPage(QWidget):
 
     def _recalc(self):
         total = self._totals()
-        self.total_label.setText(f"الإجمالي: {fmt_money(total)}")
-        self.remain_label.setText(f"المتبقي: {fmt_money(total - min(self.paid.value(), total))}")
+        self.total_label.setText(f"الإجمالي: {fmt_money(total, self._cur())}")
+        self.remain_label.setText(f"المتبقي: {fmt_money(total - min(self.paid.value(), total), self._cur())}")
 
     def _clear(self):
         self.lines.clear(); self.discount.setValue(0); self.expenses.setValue(0); self.paid.setValue(0); self._render()

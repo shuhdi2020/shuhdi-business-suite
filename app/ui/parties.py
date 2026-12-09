@@ -3,7 +3,7 @@
 - شريط أدوات: بحث، إغلاق، من/إلى، كشف حساب، كشف SMS/WhatsApp، تحديث Ctrl+R،
   إضافة F8، تعديل F7، حفظ F6، حذف F11، بحث Ctrl+F، الأول/الأخير، تراجع F5، أدوات.
 - حقول البطاقة كاملة: رقم العميل، الاسم، رصيد أول المدة (سالب = العميل مدين لنا،
-  موجب = العميل دائن)، الرصيد الحالي، سقف الدين، الهاتف (بدون صفر أول)، الأرضي،
+  موجب = العميل دائن)، الرصيد الحالي، سقف الدين، الهاتف (يُحفظ بصفره الأول)، الأرضي،
   المنطقة، بداية التعامل، الإيميل، المندوب، الباركود، ملاحظات، نوع الزبون عام/خاص،
   نوع البيع قطاعي/جملة1/جملة2/تكلفة، مورد/زبون/عام، خصم مكتسب/مسموح به.
 - القائمة الجانبية: 15 زر كشوفات — كلها حقيقية وتعمل.
@@ -189,7 +189,7 @@ class _CustomerCard(QWidget):
         self.f_current = QLineEdit(); self.f_current.setReadOnly(True)
         self.f_current.setStyleSheet("font-size: 18px; font-weight: bold;")
         self.f_credit_limit = QDoubleSpinBox(); self.f_credit_limit.setRange(0, 10**12); self.f_credit_limit.setDecimals(currency_decimals(self._cur()))
-        self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("بدون صفر في البداية")
+        self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("مثال: 0912345678")
         self.f_landline = QLineEdit()
         self.f_region = QComboBox(); self.f_region.setEditable(True)
         self.f_start = QDateEdit(QDate.currentDate()); self.f_start.setCalendarPopup(True); self.f_start.setDisplayFormat("yyyy-MM-dd")
