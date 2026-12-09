@@ -52,15 +52,16 @@ VERSION = "1.0.0"
 # للأزرار والشبكات، رمادي فاتح لخلفيات النوافذ والجداول، أبيض للحقول،
 # ذهبي لعناوين الشاشة الرئيسية، أحمر للأرصدة السالبة، أخضر للموجبة/القبول.
 COLORS = {
-    # لوحة عصرية: تركوازي عميق + ذهبي، خلفية فاتحة نظيفة (قاعدة الشكل الجمالي الجديد).
-    "navy": "#0F4C5C", "navy_light": "#146A7A", "royal": "#17808A",
-    "royal_dark": "#0C3B47", "royal_light": "#2A9BB0",
-    "gold": "#C9A227", "gold_light": "#E3C565",
-    "white": "#FFFFFF", "light_grey": "#F4F6F8", "grey": "#D5DDE3",
-    "text": "#1A2733", "muted": "#5A6B7A",
+    # هوية «التاجر» الفاخرة: كحلي ليلي + أزرق مخملي + شمبانيا، خلفية عاجية دافئة.
+    "navy": "#18233F", "navy_light": "#232F4D", "royal": "#536D9D",
+    "royal_dark": "#121A2E", "royal_light": "#7A8FB5",
+    "gold": "#D7B8A1", "gold_light": "#EAD9C8",
+    "white": "#FFFFFF", "light_grey": "#F5F0E9", "grey": "#E9ECF1",
+    "text": "#292D38", "muted": "#737D8F",
     "green": "#1E9E6A", "red": "#D64545", "amber": "#E8A13D",
-    "green_bg": "#E3F4EC", "red_bg": "#FDECEC", "amber_bg": "#FFF4DE",
-    "select_blue": "#D6EAF8", "header_blue": "#0F4C5C",
+    "green_bg": "#E6F1EB", "red_bg": "#FDECEC", "amber_bg": "#FBF1DE",
+    "select_blue": "#E8E5F0", "header_blue": "#18233F",
+    "lavender": "#E8E5F0",
 }
 FONT_FAMILY = "Segoe UI"  # خط واضح؛ على لينكس يقع تلقائياً على بديل متاح
 

@@ -78,11 +78,12 @@ def fmt_qty(value):
 
 
 def apply_theme(app):
-    """ستايل Qt موحد باللوحة العصرية: تركوازي عميق + ذهبي، خلفية فاتحة نظيفة،
-    خط Segoe UI، تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
+    """ستايل Qt موحد بهوية «التاجر» الفاخرة: كحلي ليلي + أزرق مخملي + شمبانيا،
+    خلفية عاجية دافئة، خط Segoe UI (مع بدائل عربية حديثة إن وُجدت)،
+    تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
     c = COLORS
     app.setStyleSheet(f"""
-    QWidget {{ font-family: "{FONT_FAMILY}", "Tahoma", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
+    QWidget {{ font-family: "{FONT_FAMILY}", "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Tahoma", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
@@ -113,7 +114,7 @@ def apply_theme(app):
     QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border: 2px solid {c['royal']}; }}
     QLineEdit:read-only {{ background: {c['light_grey']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
-    QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #F7F9FB; }}
+    QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #FBF8F3; }}
     QTableWidget::item:selected {{ background: {c['select_blue']}; color: {c['text']}; }}
     QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 15px; }}
     QHeaderView::section:horizontal {{ border-left: 1px solid {c['royal_dark']}; }}
@@ -198,13 +199,13 @@ def tidy_page(page, hmargin=10, vmargin=8, spacing=8):
 # كل زر شريط له أيقونة ملوّنة كبيرة + تسمية + اختصار؛ نرسمها بـ QPainter
 # حتى تعمل في الـ EXE دون ملفات خارجية. الألوان من لوحة المشروع نفسها (لا قيم جديدة).
 _ICON_COLORS = {
-    "cube": "#17808A", "cart": "#1E9E6A", "receipt": "#C9A227", "register": "#17808A",
-    "import": "#2A9BB0", "person": "#17808A", "banknote": "#1E9E6A", "building": "#0F4C5C",
-    "employee": "#C9A227", "coins": "#D64545", "chart": "#17808A", "document": "#5A6B7A",
-    "plus": "#1E9E6A", "pencil": "#17808A", "disk": "#17808A", "trash": "#D64545",
-    "first": "#17808A", "last": "#17808A", "undo": "#C9A227", "gear": "#5A6B7A",
-    "search": "#17808A", "refresh": "#1E9E6A", "clock": "#C9A227", "tag": "#17808A",
-    "dots": "#5A6B7A", "printer": "#17808A", "idcard": "#17808A", "check": "#1E9E6A",
+    "cube": "#536D9D", "cart": "#1E9E6A", "receipt": "#A67C52", "register": "#536D9D",
+    "import": "#7A8FB5", "person": "#536D9D", "banknote": "#1E9E6A", "building": "#18233F",
+    "employee": "#A67C52", "coins": "#D64545", "chart": "#536D9D", "document": "#737D8F",
+    "plus": "#1E9E6A", "pencil": "#536D9D", "disk": "#536D9D", "trash": "#D64545",
+    "first": "#536D9D", "last": "#536D9D", "undo": "#A67C52", "gear": "#737D8F",
+    "search": "#536D9D", "refresh": "#1E9E6A", "clock": "#A67C52", "tag": "#536D9D",
+    "dots": "#737D8F", "printer": "#536D9D", "idcard": "#536D9D", "check": "#1E9E6A",
     "close": "#D64545",
 }
 
