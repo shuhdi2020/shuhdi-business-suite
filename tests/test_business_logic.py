@@ -511,8 +511,8 @@ class ItemCardTestCase(unittest.TestCase):
         con.close()
 
 
-class CashAndBanksTestCase(unittest.TestCase):
-    """التحويل للبنك/الشركات + المقبوضات بالبطاقة + ملخص الصندوق (مطابقة الفيديو)."""
+class CashboxTestCase(unittest.TestCase):
+    """التحويل بين صندوقين + ملخص الصندوق نقداً + التصفية — كاش بس، بلا بنوك."""
 
     def setUp(self):
         self.con = init_db(":memory:")
@@ -526,53 +526,48 @@ class CashAndBanksTestCase(unittest.TestCase):
         return s.create_product(self.con, "صنف أ", purchase_price=purchase_price,
                                 sale_price=sale_price, qty=qty)
 
-    def test_transfer_to_bank_moves_money_and_journal(self):
-        bank = s.create_bank(self.con, "مصرف الجمهورية", "بنك")
-        s.transfer_to_bank(self.con, 1, bank, 400, note="تحويل")
-        cb = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
-        bk = self.con.execute("SELECT balance FROM banks WHERE id=?", (bank,)).fetchone()[0]
-        self.assertEqual(cb, 600)
-        self.assertEqual(bk, 400)
-        # قيد متوازن: مدين 1020 دائن 1000
-        rows = self.con.execute(
-            """SELECT a.code, l.debit, l.credit FROM journal_lines l
-               JOIN journal_entries e ON e.id=l.entry_id
-               JOIN chart_of_accounts a ON a.id=l.account_id
-               WHERE e.ref_type='transfer_bank'""").fetchall()
-        self.assertEqual(sum(r["debit"] for r in rows), sum(r["credit"] for r in rows))
-        self.assertEqual(sum(r["debit"] for r in rows), 400)
+    def test_transfer_between_cashboxes(self):
+        self.con.execute("INSERT INTO cashboxes(name,opening_balance,balance) VALUES('صندوق 2',0,0)")
+        self.con.commit()
+        s.transfer_cashbox(self.con, 1, 2, 400, note="تحويل")
+        cb1 = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
+        cb2 = self.con.execute("SELECT balance FROM cashboxes WHERE id=2").fetchone()[0]
+        self.assertEqual(cb1, 600)
+        self.assertEqual(cb2, 400)
 
-    def test_card_sale_splits_cash_and_bank(self):
+    def test_cash_sale_is_cash_only(self):
         pid = self._product()
-        bank = s.create_bank(self.con, "شركة معاملات", "شركة")
         inv_id, _num, total, _cogs = s.create_sale(
-            self.con, None, [(pid, 2, 150)], paid=100, card_paid=200, bank_id=bank)
+            self.con, None, [(pid, 2, 150)], paid=300)
         self.assertEqual(total, 300)
         cb = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
-        bk = self.con.execute("SELECT balance FROM banks WHERE id=?", (bank,)).fetchone()[0]
-        self.assertEqual(cb, 1100)  # النقدي فقط يدخل الصندوق
-        self.assertEqual(bk, 200)   # البطاقة تذهب للبنك
+        self.assertEqual(cb, 1300)  # النقدي كله يدخل الصندوق
         inv = self.con.execute("SELECT paid, remaining, payment_type FROM sales_invoices WHERE id=?",
                                (inv_id,)).fetchone()
         self.assertEqual(inv["paid"], 300)
         self.assertEqual(inv["remaining"], 0)
-        self.assertEqual(inv["payment_type"], "mixed")
+        self.assertEqual(inv["payment_type"], "cash")
 
-    def test_card_sale_without_bank_rejected(self):
+    def test_partial_cash_sale_is_credit(self):
         pid = self._product()
-        with self.assertRaises(ValueError):
-            s.create_sale(self.con, None, [(pid, 1, 150)], paid=0, card_paid=150, bank_id=None)
+        inv_id, _num, total, _cogs = s.create_sale(
+            self.con, None, [(pid, 2, 150)], paid=100)
+        inv = self.con.execute("SELECT paid, remaining, payment_type FROM sales_invoices WHERE id=?",
+                               (inv_id,)).fetchone()
+        self.assertEqual(inv["paid"], 100)
+        self.assertEqual(inv["remaining"], 200)
+        self.assertEqual(inv["payment_type"], "credit")
 
     def test_cashbox_summary(self):
         from datetime import date as _date
         today = _date.today().isoformat()
         pid = self._product()
-        bank = s.create_bank(self.con, "مصرف الجمهورية", "بنك")
-        s.create_sale(self.con, None, [(pid, 2, 150)], paid=100, card_paid=200, bank_id=bank)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
         summ = s.cashbox_summary(self.con, today, today)
-        self.assertEqual(summ["cash_in"], 100)
-        self.assertEqual(summ["card_in"], 200)
+        self.assertEqual(summ["cash_in"], 300)
+        self.assertEqual(summ["cash_out"], 0)
         self.assertEqual(summ["net"], 300)
+        self.assertNotIn("card_in", summ)  # بلا بنوك ولا بطاقات
 
     def test_settlement_plain_numbers(self):
         from datetime import date as _date
@@ -588,6 +583,7 @@ class CashAndBanksTestCase(unittest.TestCase):
         self.assertEqual(d["cash"], 1300)  # رصيد الصندوق الأولي 1000 + بيع 300
         self.assertEqual(d["own_now"], 1300 + 800)  # نقد 1300 + بضاعة 800
         self.assertEqual(d["after_debts"], d["own_now"])
+        self.assertNotIn("banks", d)  # بلا بنوك
 
 
 if __name__ == "__main__":

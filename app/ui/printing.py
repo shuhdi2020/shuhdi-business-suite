@@ -74,7 +74,7 @@ def invoice_html(con, invoice_id, kind="sale", size="thermal"):
     if inv.get("exchange_rate") and float(inv["exchange_rate"]) != 1:
         rate_note = (f"<p>سعر الصرف وقت المعاملة: {inv['exchange_rate']} "
                      f"({currency} مقابل {BASE_CURRENCY})</p>")
-    payment_label = {"cash": "نقدي", "credit": "آجل", "bank": "بنكي"}.get(
+    payment_label = {"cash": "نقدي", "credit": "آجل"}.get(
         inv.get("payment_type"), inv.get("payment_type") or "")
     expenses_row = ""
     if kind == "purchase":

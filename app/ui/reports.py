@@ -102,7 +102,6 @@ class SettlementPanel(QWidget):
                 ("net_profit", "صافي الربح", COLORS["green"], True),
                 ("stock_value", "قيمة البضاعة الموجودة الآن", COLORS["text"], False),
                 ("cash", "النقدية في الصناديق", COLORS["text"], False),
-                ("banks", "الأموال في البنوك والشركات", COLORS["text"], False),
                 ("customers_debt", "لك عند العملاء (ديون لك)", COLORS["green"], False),
                 ("suppliers_due", "عليك للموردين (ديون عليك)", COLORS["red"], False),
                 ("own_now", "إجمالي ما تملكه الآن", COLORS["navy"], True),
@@ -149,7 +148,6 @@ class SettlementPanel(QWidget):
                   "cogs": "تكلفة البضاعة", "gross_profit": "الربح الإجمالي",
                   "expenses": "المصروفات", "net_profit": "صافي الربح",
                   "stock_value": "قيمة البضاعة الموجودة", "cash": "النقدية في الصناديق",
-                  "banks": "الأموال في البنوك والشركات",
                   "customers_debt": "لك عند العملاء", "suppliers_due": "عليك للموردين",
                   "own_now": "إجمالي ما تملكه الآن", "after_debts": "الصافي بعد خصم ما عليك"}
         rows_html = "".join(

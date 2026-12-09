@@ -574,15 +574,14 @@ class _CustomerCard(QWidget):
         lay = QVBoxLayout(dlg)
         form = QFormLayout()
         amt = QDoubleSpinBox(); amt.setRange(0.001, 10**12); amt.setDecimals(currency_decimals(self._cur()))
-        method = QComboBox(); method.addItems(["نقدي", "تحويل بنكي", "بطاقة"])
         note = QLineEdit()
-        form.addRow("المبلغ:", amt); form.addRow("طريقة الدفع:", method); form.addRow("ملاحظة:", note)
+        form.addRow("المبلغ:", amt); form.addRow("ملاحظة:", note)
         lay.addLayout(form)
         btn = QPushButton("تأكيد"); btn.setObjectName("gold")
         def _do():
             try:
                 collect_payment(self.con, "customer", self.current_id, amt.value(),
-                                method="cash" if method.currentText() == "نقدي" else "transfer",
+                                method="cash",
                                 cashbox_id=1, user_id=(self.user or {}).get("id"), note=note.text())
             except Exception as e:
                 QMessageBox.critical(dlg, "خطأ", str(e))

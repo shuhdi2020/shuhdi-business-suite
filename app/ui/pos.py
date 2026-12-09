@@ -200,14 +200,6 @@ class POSPage(QWidget):
         self.paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
-        self.card_paid = QDoubleSpinBox()
-        self.card_paid.setRange(0, 10**9); self.card_paid.setDecimals(currency_decimals(self._cur())); self.card_paid.setPrefix("المدفوع بطاقة: ")
-        self.card_paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['royal']}; background: #E6F4F4; border: 2px solid {COLORS['royal']};")
-        self.card_paid.valueChanged.connect(self._recalc)
-        totals.addWidget(self.card_paid)
-        self.bank_combo = QComboBox()
-        self.bank_combo.setPlaceholderText("بنك البطاقة…")
-        totals.addWidget(self.bank_combo)
         self.remain_label = QLabel("المتبقي: 0.00 SDG")
         self.remain_label.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
@@ -280,21 +272,6 @@ class POSPage(QWidget):
         self.inv_label.setText(f"رقم الفاتورة: {_invoice_number(self.con)}")
         self._load_quick_grid()
         self._render_lines()
-        self._load_banks()
-
-    def _load_banks(self):
-        from ..services import list_banks
-        cur = self.bank_combo.currentData()
-        self.bank_combo.blockSignals(True)
-        self.bank_combo.clear()
-        self.bank_combo.addItem("اختر البنك…", None)
-        for b in list_banks(self.con):
-            self.bank_combo.addItem(f"{b['name']} ({b['kind']})", b["id"])
-        if cur is not None:
-            idx = self.bank_combo.findData(cur)
-            if idx >= 0:
-                self.bank_combo.setCurrentIndex(idx)
-        self.bank_combo.blockSignals(False)
 
     def _load_quick_grid(self):
         while self.grid.count():
@@ -395,7 +372,7 @@ class POSPage(QWidget):
 
     def _recalc(self):
         _sub, total = self._totals()
-        paid = min(self.paid.value() + self.card_paid.value(), total) if total else self.paid.value() + self.card_paid.value()
+        paid = min(self.paid.value(), total) if total else self.paid.value()
         cur = self._cur()
         self.total_big.setText(f"الإجمالي النهائي: {fmt_money(total, cur)}")
         self.remain_label.setText(f"المتبقي: {fmt_money(total - paid, cur)}")
@@ -492,8 +469,7 @@ class POSPage(QWidget):
         if self.cart:
             label = f"معلقة {len(self.held) + 1}"
             self.held[label] = (dict(self.cart), self.customer_id, self.customer_edit.text(),
-                                self.discount.value(), self.paid.value(), self.note.text(),
-                                self.card_paid.value(), self.bank_combo.currentData())
+                                self.discount.value(), self.paid.value(), self.note.text())
         self._clear()
 
     def _held_dialog(self):
@@ -507,17 +483,12 @@ class POSPage(QWidget):
         for label in list(self.held):
             b = QPushButton(f"استئناف: {label}")
             def _resume(_c, lab=label):
-                cart, cid, cname, disc, paid, note, card_paid, bank_id = self.held.pop(lab)
+                cart, cid, cname, disc, paid, note = self.held.pop(lab)
                 self.cart = cart
                 self.customer_id = cid
                 self.customer_edit.setText(cname)
                 self.discount.setValue(disc)
                 self.paid.setValue(paid)
-                self.card_paid.setValue(card_paid)
-                if bank_id is not None:
-                    idx = self.bank_combo.findData(bank_id)
-                    if idx >= 0:
-                        self.bank_combo.setCurrentIndex(idx)
                 self.note.setText(note)
                 self._render_lines()
                 dlg.accept()
@@ -541,7 +512,6 @@ class POSPage(QWidget):
         self.note.clear()
         self.discount.setValue(0)
         self.paid.setValue(0)
-        self.card_paid.setValue(0)
         self._render_lines()
         self.refresh()
 
@@ -555,12 +525,8 @@ class POSPage(QWidget):
             return
         _sub, total = self._totals()
         paid = min(self.paid.value(), total)
-        card_paid = min(self.card_paid.value(), total - paid)
-        if card_paid > 0 and not self.bank_combo.currentData():
-            QMessageBox.warning(self, "بطاقة", "اختر البنك الذي ستذهب إليه المقبوضات بالبطاقة (أضفه من شاشة الصندوق إن لم يكن موجوداً).")
-            return
         allow_credit = has_perm(self.user, "sales.credit") or has_perm(self.user, "sales.*") or (self.user or {}).get("role") == "admin"
-        if paid + card_paid < total:
+        if paid < total:
             if not self.customer_id:
                 QMessageBox.warning(self, "بيع آجل", "المدفوع أقل من الإجمالي — اختر عميلاً مسجَّلاً لتسجيل الباقي ديناً عليه.")
                 return
@@ -577,10 +543,9 @@ class POSPage(QWidget):
         try:
             inv_id, number, _t, _cogs = create_sale(
                 self.con, self.customer_id, lines, paid=paid,
-                payment_type="cash" if paid + card_paid >= total else "credit",
+                payment_type="cash" if paid >= total else "credit",
                 discount=self.discount.value(), cashbox_id=1,
-                user_id=(self.user or {}).get("id"), allow_credit=True, number=number,
-                card_paid=card_paid, bank_id=self.bank_combo.currentData())
+                user_id=(self.user or {}).get("id"), allow_credit=True, number=number)
         except Exception as e:
             QMessageBox.critical(self, "تعذّر اعتماد البيع", str(e))
             return
