@@ -5,9 +5,11 @@
 - حقول البطاقة: رقم العميل، الاسم، رصيد أول المدة (سالب = العميل مدين لنا،
   موجب = العميل دائن)، الرصيد الحالي، سقف الدين، الهاتف (يُحفظ بصفره الأول)،
   المنطقة، ملاحظات، نوع الزبون عام/خاص،
-  نوع البيع قطاعي/جملة1/جملة2/تكلفة، مورد/زبون/عام، خصم مسموح به.
+  نوع البيع قطاعي/جملة1/جملة2/تكلفة، مورد/زبون، خصم مسموح به.
   (الحقول النادرة — الأرضي، بداية التعامل، الإيميل، المندوب، الباركود —
-  أُزيلت من البطاقة بأمر شُهدي 2026-12-09؛ أعمدتها وقيمها القديمة محفوظة.)
+  أُزيلت من البطاقة بأمر شُهدي 2026-12-09؛ أعمدتها وقيمها القديمة محفوظة.
+  و«عام» المكررة في التصنيف أُزيلت لأنها خانة ميتة لا تُحفظ؛ بقي «عام»
+  مرة واحدة في نوع الزبون بمعنى واحد.)
 - القائمة الجانبية: 15 زر كشوفات — كلها حقيقية وتعمل.
 - الجدول السفلي بأعمدة دلفي السبعة.
 - تبويب ثانٍ للموردين (نفس حقول الطرف مع رصيد أول المدة).
@@ -222,8 +224,11 @@ class _CustomerCard(QWidget):
         cls_row = QHBoxLayout()
         self.c_is_supplier = QCheckBox("مورد")
         self.c_is_customer = QCheckBox("زبون"); self.c_is_customer.setChecked(True)
-        self.c_is_general = QCheckBox("عام")
-        cls_row.addWidget(self.c_is_supplier); cls_row.addWidget(self.c_is_customer); cls_row.addWidget(self.c_is_general)
+        # «عام» الثالثة أُزيلت (أمر شُهدي 2026-12-09 — دمج التصنيفين):
+        # كانت خانة ميتة — تعليمها لا يُحفظ ولا يغيّر شيئاً، وحالتها كانت
+        # تُحسب من «لا مورد ولا زبون» فقط؛ فبقي «عام» مرة واحدة في البطاقة
+        # (نوع الزبون: عام/خاص) بمعنى واحد لا يلخبط.
+        cls_row.addWidget(self.c_is_supplier); cls_row.addWidget(self.c_is_customer)
         cls_row.insertWidget(0, QLabel("تصنيف العميل:"))
         cls_row.addStretch()
         form.addLayout(cls_row, 7, 0, 1, 4)
@@ -422,7 +427,6 @@ class _CustomerCard(QWidget):
         self.sale_radios.get(row["sale_type"] or "قطاعي", self.sale_radios["قطاعي"]).setChecked(True)
         self.c_is_supplier.setChecked(bool(row["is_supplier"]))
         self.c_is_customer.setChecked(bool(row["is_customer"]))
-        self.c_is_general.setChecked(row["customer_type"] == "عام" and not row["is_customer"] and not row["is_supplier"])
         self.f_allowed.setValue(row["allowed_discount"] or 0)
     # ---------- إضافة / تعديل / حفظ / حذف / تراجع ----------
     def _clear_form(self):
@@ -438,7 +442,6 @@ class _CustomerCard(QWidget):
         self.sale_radios["قطاعي"].setChecked(True)
         self.c_is_supplier.setChecked(False)
         self.c_is_customer.setChecked(True)
-        self.c_is_general.setChecked(False)
         self.f_allowed.setValue(0)
         self.f_name.setFocus()
     def _add(self):

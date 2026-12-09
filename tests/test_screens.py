@@ -241,6 +241,40 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(row2["barcode"], "C-1")
         page.close()
 
+    # -- 5ج. دمج التصنيفين: «عام» مرة واحدة في البطاقة كلها (نوع الزبون
+    # عام/خاص)؛ وخانة «عام» الميتة في التصنيف غير موجودة أصلاً — تعليمها
+    # كان لا يُحفظ ولا يغيّر شيئاً — وتصنيف العميل مورد/زبون فقط.
+    def test_customer_card_general_appears_once(self):
+        from PySide6.QtWidgets import QCheckBox, QLabel, QRadioButton
+        from app.ui.parties import PartiesPage
+        page = PartiesPage(self.con, dict(ADMIN))
+        card = page.cust_tab
+        self.assertFalse(hasattr(card, "c_is_general"))
+        labels = [w.text() for w in card.findChildren(QLabel)]
+        radios = [w.text() for w in card.findChildren(QRadioButton)]
+        checks = [w.text() for w in card.findChildren(QCheckBox)]
+        self.assertEqual(labels.count("عام") + radios.count("عام") + checks.count("عام"), 1)
+        self.assertIn("عام", radios)  # نوع الزبون فقط
+        self.assertNotIn("عام", checks)
+        self.assertIn("مورد", checks)
+        self.assertIn("زبون", checks)
+        # سجل «لا مورد ولا زبون» يُفتح ويُحفظ بلا خطأ (كان يُظهر «عام» قبل الدمج)
+        self.con.execute(
+            "INSERT INTO customers(name, phone, is_supplier, is_customer, customer_type)"
+            " VALUES('محايد', '0922222222', 0, 0, 'عام')")
+        self.con.commit()
+        row = self.con.execute("SELECT id FROM customers WHERE name='محايد'").fetchone()
+        card._load_customer(row["id"])
+        self.assertFalse(card.c_is_supplier.isChecked())
+        self.assertFalse(card.c_is_customer.isChecked())
+        card.f_name.setText("محايد معدل")
+        card._save()
+        row2 = self.con.execute("SELECT * FROM customers WHERE id=?", (row["id"],)).fetchone()
+        self.assertEqual(row2["name"], "محايد معدل")
+        self.assertEqual(row2["is_supplier"], 0)
+        self.assertEqual(row2["is_customer"], 0)
+        page.close()
+
     # -- 6ب. ترقيم الفواتير مهني وبسيط: متسلسل 000001… بلا ترقيم دلفي
     # (97000001)، وبلا لافتة حمراء «رقم الفاتورة» معروضة قبل البيع —
     # الرقم الحقيقي يظهر بعد الترحيل في رسالة النجاح والفاتورة والتقارير.
