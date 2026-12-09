@@ -26,7 +26,7 @@ except ImportError:
 
 try:
     from .theme import (has_perm, section_label, align_numbers, fit_table, msg_error,
-                          msg_info, msg_warn, msg_confirm, arabic_button_box)
+                          msg_info, msg_warn, msg_confirm, arabic_button_box, fmt_qty)
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -49,12 +49,12 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, count_status_name
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, count_status_name
     from ..database import init_db, get_setting
     from ..services import create_inventory_count, approve_inventory_count
     from .printing import table_html, print_html
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, count_status_name
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, count_status_name
     from app.database import init_db, get_setting
     from app.services import create_inventory_count, approve_inventory_count
     from app.ui.printing import table_html, print_html
@@ -72,8 +72,10 @@ def _cur(con):
 
 
 def _fmt(value, currency=BASE_CURRENCY):
+    """مبلغ منسق بلا أصفار زائدة (أمر شُهدي 2026-12-09 — بلا «.00»)."""
     try:
-        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        s = f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        return s.rstrip("0").rstrip(".") if "." in s else s
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -292,7 +294,7 @@ class CountsWidget(QWidget):
             actual = self._actuals[ln["product_id"]]
             diff = round(actual - ln["book_qty"], 3)
             diff_value = round(diff * (ln["avg_cost"] or 0), 3)
-            values = [ln["name"], str(ln["book_qty"]), str(actual), str(diff),
+            values = [ln["name"], fmt_qty(ln["book_qty"]), fmt_qty(actual), fmt_qty(diff),
                       _fmt(diff_value, _cur(self.con)), _fmt(ln["avg_cost"], _cur(self.con))]
             for j, v in enumerate(values):
                 item = QTableWidgetItem(v)
@@ -319,7 +321,7 @@ class CountsWidget(QWidget):
             ln = self._lines[row]
             self.lines_table.blockSignals(True)
             self.lines_table.setItem(row, col, QTableWidgetItem(
-                str(self._actuals.get(ln["product_id"], ln["book_qty"]))))
+                fmt_qty(self._actuals.get(ln["product_id"], ln["book_qty"]))))
             self.lines_table.blockSignals(False)
             return
         ln = self._lines[row]
@@ -338,7 +340,7 @@ class CountsWidget(QWidget):
         total_value = sum(round((self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"]) * (ln["avg_cost"] or 0), 3)
                           for ln in self._lines)
         self.summary_label.setText(
-            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value, _cur(self.con))} {currency_short(_cur(self.con))} "
+            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value, _cur(self.con))} "
             f"| عدد الأصناف: {len(self._lines)}")
 
     # ---------- الاعتماد ----------
@@ -384,7 +386,7 @@ class CountsWidget(QWidget):
         for ln in self._lines:
             actual = self._actuals.get(ln["product_id"], ln["book_qty"])
             diff = round(actual - ln["book_qty"], 3)
-            rows.append([ln["name"], str(ln["book_qty"]), str(actual), str(diff),
+            rows.append([ln["name"], fmt_qty(ln["book_qty"]), fmt_qty(actual), fmt_qty(diff),
                          _fmt(round(diff * (ln["avg_cost"] or 0), 3), _cur(self.con))])
         totals = {"الحالة": count["status"], "النوع": count["kind"]}
         html_doc = table_html(f"تقرير جرد {count['number']}", headers, rows,

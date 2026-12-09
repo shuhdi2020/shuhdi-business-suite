@@ -21,7 +21,7 @@ from shiboken6 import delete as _delete_cpp
 from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
 from ..database import get_setting
-from .theme import (has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button,
+from .theme import (has_perm, fmt_money, fmt_amount, fmt_box_qty, align_numbers, page_icon_button,
                       fit_table, chain_enter, input_number, msg_error, msg_info,
                       msg_warn, msg_confirm, arabic_button_box)
 from .flowlayout import FlowLayout
@@ -92,6 +92,11 @@ class POSPage(QWidget):
         self.cart = {}  # product_id -> {"name":, "price":, "qty":, "stock":, "code":, "unit":}
         self.held = {}  # الفواتير المعلقة: label -> cart copy
         self.last_invoice_id = None
+        # المدفوع الذكي: يُملأ تلقائياً بالإجمالي ما لم يلمسه الكاشير
+        # يدوياً (كتابة/زر دفع سريع/لوحة مفاتيح/على الحساب) — أمر شُهدي
+        # 2026-12-09: «المدفوع إلا تكتبي أنت؟» + «تكون بطريقة ذكية جداً».
+        self._paid_touched = False
+        self._auto_paid = False
         self._build_ui()
         self._build_shortcuts()
         self.refresh()
@@ -168,14 +173,13 @@ class POSPage(QWidget):
         # بلا تمرير طويل — الجدول نفسه يمرر داخلياً عند كثرة الأصناف.
         self.lines_table.setMaximumHeight(240)
         self.lines_table.setHorizontalHeaderLabels(
-            ["رقم الصنف", "الوصف", "الكود", "الكمية بالقطعة", "سعر القطعة",
-             "الكمية بالصندوق", "سعر الصندوق", "القيمة", "الوحدة"])
+            ["رقم\nالصنف", "الوصف", "الكود", "الكمية\nبالقطعة", "سعر\nالقطعة",
+             "الكمية\nبالصندوق", "سعر\nالصندوق", "القيمة", "الوحدة"])
         self.lines_table.cellDoubleClicked.connect(self._lines_double_clicked)
         lay.addWidget(self.lines_table, 1)
 
-        # الوسط: شبكة الأصناف السريعة + لوحة الإجماليات
-        mid = QHBoxLayout()
-        mid.setSpacing(6)
+        # الوسط: شبكة الأصناف السريعة — بعرض الصفحة كاملاً داخل منطقة
+        # التمرير (لوحة الإجماليات ثابتة خارجها، انظر أسفل _build_ui).
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         # حد أدنى 3 أعمدة للأصناف السريعة (3×110 + فواصل) حتى في شاشة 1024
@@ -188,7 +192,7 @@ class POSPage(QWidget):
         # فيلفّ الأزرار لصف جديد حسب العرض المتاح فلا تداخل ولا تمرير.
         self.grid = FlowLayout(grid_wrap)
         scroll.setWidget(grid_wrap)
-        mid.addWidget(scroll, 2)
+        lay.addWidget(scroll)
 
         # لوحة أرقام كبيرة (كما في الفيديو): الإجمالي أصفر على أزرق، المدفوع أخضر، المتبقي أزرق
         totals_box = QFrame()
@@ -229,7 +233,7 @@ class POSPage(QWidget):
         self.paid = QDoubleSpinBox()
         self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur()))
         self.paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
-        self.paid.valueChanged.connect(self._recalc)
+        self.paid.valueChanged.connect(self._on_paid_changed)
         totals.addWidget(self.paid)
         # Enter: الخصم → المدفوع → ترحيل الفاتورة — بلا فأرة
         chain_enter([self.discount, self.paid], final=self._confirm)
@@ -275,18 +279,25 @@ class POSPage(QWidget):
         actions.addWidget(b_ret)
         totals.addLayout(actions)
         totals.addStretch()
-        mid.addWidget(totals_box, 1)
-        lay.addLayout(mid)
+        # لوحة الإجماليات ثابتة خارج منطقة التمرير: الإجمالي والمدفوع
+        # والمتبقي وزر الترحيل ظاهرة دائماً بلا تمرير — أمر شُهدي
+        # 2026-12-09: «تنزل تحت عشان تبيع أو ترحل الفاتورة؟ ... دي م
+        # طريقة مهنية، اطلع وانزل». الصفحة: تمرير (يسار) + لوحة (يمين).
+        totals_box.setFixedWidth(350)
+        self.totals_box = totals_box
 
-        scroll = QScrollArea()
-        scroll.setWidget(content)
-        scroll.setWidgetResizable(True)
+        outer = QScrollArea()
+        outer.setWidget(content)
+        outer.setWidgetResizable(True)
         # لا شريط تمرير أفقي أبداً: الصفوف تلتف بدل القصّ.
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        page_lay = QVBoxLayout(self)
+        outer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.setFrameShape(QScrollArea.NoFrame)
+        self._outer_scroll = outer
+        page_lay = QHBoxLayout(self)
         page_lay.setContentsMargins(0, 0, 0, 0)
-        page_lay.addWidget(scroll)
+        page_lay.setSpacing(6)
+        page_lay.addWidget(outer, 1)
+        page_lay.addWidget(totals_box)
 
     def _build_shortcuts(self):
         def sc(key, fn):
@@ -393,9 +404,10 @@ class POSPage(QWidget):
         self.lines_table.setRowCount(len(self.cart))
         for i, (pid, it) in enumerate(self.cart.items()):
             # عمودا العبوة من بطاقة الصنف: الكمية بالصندوق = القطع ÷ عدد
-            # القطع في العبوة، وسعر الصندوق = سعر العبوة — لا صفر دائم.
+            # القطع في العبوة، وسعر الصندوق = سعر العبوة — بلا كسور طويلة
+            # (قطعة من صندوق 12 ← «0.08» لا «0.083333»).
             pack = it.get("pack_qty") or 0
-            box_qty = f"{it['qty'] / pack:g}" if pack > 0 else "0"
+            box_qty = fmt_box_qty(it["qty"], pack)
             box_price = fmt_amount(it.get("pack_price") or 0, self._cur()) if pack > 0 else fmt_amount(0, self._cur())
             vals = [str(pid), it["name"], it["code"], f"{it['qty']:g}", fmt_amount(it['price'], self._cur()),
                     box_qty, box_price, fmt_amount(it['price'] * it['qty'], self._cur()), it["unit"]]
@@ -424,14 +436,34 @@ class POSPage(QWidget):
             vals[key] = v
         return vals
 
+    def _on_paid_changed(self):
+        """أي تغيير في المدفوع من الكاشير (كتابة/زر/لوحة مفاتيح/على
+        الحساب) يوقف الملء التلقائي لهذه الفاتورة — التلقائي فقط ما
+        لم يُلمس، أما القيمة البرمجية من الملء نفسه فلا تُلغيها."""
+        if not self._auto_paid:
+            self._paid_touched = True
+        self._recalc()
+
     def _quick_pay(self, key):
         _sub, total = self._totals()
         if total <= 0:
             return
+        self._paid_touched = True
         self.paid.setValue(self._quick_values(total)[key])
 
     def _recalc(self):
         _sub, total = self._totals()
+        # الملء الذكي للمدفوع: ما لم يلمسه الكاشير، المدفوع = الإجمالي
+        # دائماً (بيع نقدي عادي بلا كتابة إطلاقاً)؛ وإن صار الإجمالي
+        # صفراً (سلة فارغة) عاد المدفوع صفراً.
+        if not self._paid_touched:
+            target = total if total > 0 else 0
+            if self.paid.value() != target:
+                self._auto_paid = True
+                self.paid.blockSignals(True)
+                self.paid.setValue(target)
+                self.paid.blockSignals(False)
+                self._auto_paid = False
         paid = self.paid.value()
         cur = self._cur()
         self.total_big.setText(fmt_money(total, cur))
@@ -552,6 +584,8 @@ class POSPage(QWidget):
     def _keypad_paid(self):
         dlg = _KeypadDialog(self, "لوحة المفاتيح — المدفوع")
         if dlg.exec() == QDialog.Accepted:
+            # صريح حتى لو ساوت القيمة الحالية (بلا إشارة valueChanged)
+            self._paid_touched = True
             self.paid.setValue(dlg.value())
 
     # ---------- فواتير معلقة / جديدة / على الحساب ----------
@@ -579,6 +613,8 @@ class POSPage(QWidget):
                 self.customer_edit.setText(cname)
                 self.discount.setValue(disc)
                 self.paid.setValue(paid)
+                # قيمة مستعادة من اختيار سابق — لا ملء تلقائي عليها
+                self._paid_touched = True
                 self.note.setText(note)
                 self._render_lines()
                 dlg.accept()
@@ -594,6 +630,7 @@ class POSPage(QWidget):
         self.paid.setValue(0)
         self._recalc()
         msg_info(self, "على الحساب", "الفاتورة على حساب العميل — المدفوع 0 وسيُسجَّل الباقي ديناً عليه عند الترحيل.")
+        self._paid_touched = True  # اختيار صريح: لا ملء تلقائي بعدها
 
     def _clear(self):
         self.cart.clear()
@@ -602,6 +639,9 @@ class POSPage(QWidget):
         self.note.clear()
         self.discount.setValue(0)
         self.paid.setValue(0)
+        # فاتورة جديدة: الملء التلقائي يعود (بعد setValue لأن الإشارة
+        # نفسها تُعلِّم «مُلموساً»).
+        self._paid_touched = False
         self._render_lines()
         self.refresh()
 

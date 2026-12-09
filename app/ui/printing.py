@@ -15,19 +15,24 @@ except ImportError:  # استيراد مباشر أثناء الاختبار
     from app.database import get_setting
 
 def _fmt(value, currency=BASE_CURRENCY):
+    """مبلغ منسق: رقم فقط بلا اسم عملة وبلا أصفار زائدة (أمر شُهدي
+    2026-12-09 — بلا «جنيه» وبلا «.00» في كل الشاشات)."""
     try:
         dec = currency_decimals(currency)
-        return f"{float(value or 0):,.{dec}f} {currency_short(currency)}"
+        s = f"{float(value or 0):,.{dec}f}"
+        return s.rstrip("0").rstrip(".") if "." in s else s
     except (TypeError, ValueError):
-        return f"{value} {currency_short(currency)}"
+        return f"{value}"
 
 
 def _fmt_num(value, currency=BASE_CURRENCY):
-    """مبلغ برقم صافٍ بلا اسم عملة — لخلايا الفاتورة الضيقة (العملة تُذكر
-    مرة واحدة في بيانات الفاتورة)، حتى لا ينكسر المبلغ على سطرين."""
+    """مبلغ برقم صافٍ بلا اسم عملة وبلا أصفار زائدة — لخلايا الفاتورة
+    الضيقة (العملة تُذكر مرة واحدة في بيانات الفاتورة)، حتى لا ينكسر
+    المبلغ على سطرين."""
     try:
         dec = currency_decimals(currency)
-        return f"{float(value or 0):,.{dec}f}"
+        s = f"{float(value or 0):,.{dec}f}"
+        return s.rstrip("0").rstrip(".") if "." in s else s
     except (TypeError, ValueError):
         return f"{value}"
 

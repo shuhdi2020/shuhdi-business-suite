@@ -15,7 +15,7 @@ except ImportError:
     QWidget = _QtMissing
     QDialog = _QtMissing
 try:
-    from .theme import has_perm, align_numbers, fit_table, msg_error, msg_info, msg_warn, currency_short
+    from .theme import has_perm, align_numbers, fit_table, msg_error, msg_info, msg_warn
 except ImportError:
     def has_perm(user, perm):
         """بديل محلي: المدير لديه كل الصلاحيات، وغيره حسب قائمة permissions في قاموس المستخدم."""
@@ -34,22 +34,24 @@ except ImportError:
     def fit_table(table, stretch_col=None):
         pass
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
     from ..database import init_db, get_setting
     from ..services import profit, settlement
     from ..models.accounting import trial_balance
     from .printing import table_html, print_html
     from .dashboard import SummaryPanel
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, payment_type_name, cash_move_kind_name, stock_ref_name, count_status_name, account_type_name
     from app.database import init_db, get_setting
     from app.services import profit, settlement
     from app.models.accounting import trial_balance
     from app.ui.printing import table_html, print_html
     from app.ui.dashboard import SummaryPanel
 def _fmt(value, currency=BASE_CURRENCY):
+    """مبلغ منسق بلا أصفار زائدة (أمر شُهدي 2026-12-09 — بلا «.00»)."""
     try:
-        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        s = f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        return s.rstrip("0").rstrip(".") if "." in s else s
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 class SettlementPanel(QWidget):
@@ -118,7 +120,7 @@ class SettlementPanel(QWidget):
             v = self._data.get(key, 0)
             if key == "net_profit":
                 color = COLORS["green"] if v >= 0 else COLORS["red"]
-            val.setText(_fmt(v, cur) + " " + currency_short(cur))
+            val.setText(_fmt(v, cur))
             val.setStyleSheet(f"font-size: {22 if _big else 18}px; font-weight: bold; color: {color};")
     def _on_print(self):
         d = self._data
@@ -133,7 +135,7 @@ class SettlementPanel(QWidget):
                   "customers_debt": "لك عند العملاء", "suppliers_due": "عليك للموردين",
                   "own_now": "إجمالي ما تملكه الآن", "after_debts": "الصافي بعد خصم ما عليك"}
         rows_html = "".join(
-            f"<tr><td>{labels[k]}</td><td style='text-align:left'>{_fmt(d[k], cur)} {currency_short(cur)}</td></tr>"
+            f"<tr><td>{labels[k]}</td><td style='text-align:left'>{_fmt(d[k], cur)}</td></tr>"
             for k in labels)
         html = (f"<h2>تصفية الأرباح ورأس المال</h2><p>الفترة: {start} إلى {end}</p>"
                 f"<table border='1' cellspacing='0' cellpadding='6' style='width:100%'>{rows_html}</table>")
@@ -282,7 +284,7 @@ class ReportsWidget(QWidget):
                      "الإجمالي", "المدفوع", "المتبقي", "الدفع"],
                     [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), payment_type_name(r[8])]
                      for r in rows],
-                    {"عدد الفواتير": len(rows), "إجمالي المبيعات": f(total) + " " + currency_short(cur)})
+                    {"عدد الفواتير": len(rows), "إجمالي المبيعات": f(total)})
         if key == "purchases":
             rows = q("""SELECT i.number, i.date, COALESCE(s.name,'—'), i.subtotal, i.discount,
                         i.expenses, i.total, i.paid, i.remaining
@@ -294,15 +296,15 @@ class ReportsWidget(QWidget):
                      "مصروفات", "الإجمالي", "المدفوع", "المتبقي"],
                     [[r[0], r[1], r[2], f(r[3]), f(r[4]), f(r[5]), f(r[6]), f(r[7]), f(r[8])]
                      for r in rows],
-                    {"عدد الفواتير": len(rows), "إجمالي المشتريات": f(total) + " " + currency_short(cur)})
+                    {"عدد الفواتير": len(rows), "إجمالي المشتريات": f(total)})
         if key == "profit":
             d = profit(con, start, end)
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", f"المبلغ ({currency_short(cur)})"],
+            return (["البند", "المبلغ"],
                     [[k, f(v)] for k, v in rows],
-                    {"صافي الربح": f(d["net_profit"]) + " " + currency_short(cur)})
+                    {"صافي الربح": f(d["net_profit"])})
         if key == "stock_moves":
             rows = q("""SELECT m.created_at, p.name, m.qty_change, m.cost, m.ref_type, m.ref_id
                         FROM stock_movements m JOIN products p ON p.id=m.product_id
@@ -343,7 +345,7 @@ class ReportsWidget(QWidget):
             total = sum(r[1] for r in rows)
             return (["العميل", "إجمالي الدين", "عدد الفواتير"],
                     [[r[0], f(r[1]), r[2]] for r in rows],
-                    {"إجمالي ديون العملاء": f(total) + " " + currency_short(cur)})
+                    {"إجمالي ديون العملاء": f(total)})
         if key == "supplier_dues":
             rows = q("""SELECT COALESCE(s.name,'بدون مورد'), SUM(i.remaining), COUNT(i.id)
                         FROM purchase_invoices i LEFT JOIN suppliers s ON s.id=i.supplier_id
@@ -351,7 +353,7 @@ class ReportsWidget(QWidget):
             total = sum(r[1] for r in rows)
             return (["المورد", "المستحق", "عدد الفواتير"],
                     [[r[0], f(r[1]), r[2]] for r in rows],
-                    {"إجمالي مستحقات الموردين": f(total) + " " + currency_short(cur)})
+                    {"إجمالي مستحقات الموردين": f(total)})
         if key == "expenses_revenues":
             rows = q("""SELECT 'مصروف', title, amount, category, date FROM expenses WHERE date BETWEEN ? AND ?
                         UNION ALL
@@ -388,9 +390,9 @@ class ReportsWidget(QWidget):
             rows = [("إجمالي المبيعات", d["sales_today"]), ("تكلفة البضاعة المباعة", -d["cogs"]),
                     ("مجمل الربح", d["gross_profit"]), ("المصروفات التشغيلية", -d["expenses"]),
                     ("صافي الربح", d["net_profit"])]
-            return (["البند", f"المبلغ ({currency_short(cur)})"],
+            return (["البند", "المبلغ"],
                     [[k, f(v)] for k, v in rows],
-                    {"صافي الربح": f(d["net_profit"]) + " " + currency_short(cur)})
+                    {"صافي الربح": f(d["net_profit"])})
         if key == "balance_sheet":
             # ميزانية مبسطة على أساس واحد متسق: القيم الفعلية للأصول (مخزون فعلي + صندوق + عملاء)
             # مقابل الخصوم وحقوق الملكية المستمدة من ميزان المراجعة، مع تسوية بندين حقيقيين:

@@ -147,8 +147,8 @@ class ScreensSmokeTestCase(unittest.TestCase):
         headers = [pos.lines_table.horizontalHeaderItem(c).text()
                    for c in range(pos.lines_table.columnCount())]
         self.assertEqual(headers[2], "الكود")
-        self.assertEqual(headers[3], "الكمية بالقطعة")
-        self.assertEqual(headers[5], "الكمية بالصندوق")
+        self.assertEqual(headers[3], "الكمية\nبالقطعة")
+        self.assertEqual(headers[5], "الكمية\nبالصندوق")
         self.assertEqual(headers[8], "الوحدة")
         self.assertGreaterEqual(pos.grid.count(), 1)  # شبكة الأصناف السريعة
         row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
@@ -157,12 +157,12 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(len(pos.cart), 1)
         subtotal, total = pos._totals()
         self.assertEqual(total, 300)
-        self.assertIn("300.00", pos.total_big.text())  # SDG بخانتين
+        self.assertEqual(pos.total_big.text(), "300")
         # أزرار الدفع السريع نسبية للإجمالي (300): الدقيق + التقريب لأعلى
-        self.assertEqual(pos._quick_btns["exact"].text(), "300.00")
-        self.assertEqual(pos._quick_btns["up100"].text(), "400.00")
-        self.assertEqual(pos._quick_btns["up500"].text(), "500.00")
-        self.assertEqual(pos._quick_btns["up1000"].text(), "1,000.00")
+        self.assertEqual(pos._quick_btns["exact"].text(), "300")
+        self.assertEqual(pos._quick_btns["up100"].text(), "400")
+        self.assertEqual(pos._quick_btns["up500"].text(), "500")
+        self.assertEqual(pos._quick_btns["up1000"].text(), "1,000")
         pos._quick_pay("up500")
         self.assertEqual(pos.paid.value(), 500)
         # رسالة تأكيد البيع الآجل (دلفي) موجودة حرفياً
@@ -187,7 +187,104 @@ class ScreensSmokeTestCase(unittest.TestCase):
         row1 = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
         pos._add_to_cart(dict(row1))
         self.assertEqual(pos.lines_table.item(1, 5).text(), "0")
-        self.assertIn("0.00", pos.lines_table.item(1, 6).text())
+        self.assertEqual(pos.lines_table.item(1, 6).text(), "0")
+
+    # -- 4ج. المدفوع الذكي: يُملأ بالإجمالي تلقائياً ما لم يلمسه الكاشير —
+    # أمر شُهدي 2026-12-09: «المدفوع إلا تكتبي أنت؟» + «بطريقة ذكية جداً».
+    def test_pos_paid_autofills_total_until_touched(self):
+        from app.ui.pos import POSPage
+        pos = POSPage(self.con, dict(ADMIN))
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        self.assertEqual(pos.paid.value(), 0)  # سلة فارغة: المدفوع صفر
+        pos._add_to_cart(dict(row))  # الإجمالي 150
+        self.assertEqual(pos.paid.value(), 150)  # ملء تلقائي بلا كتابة
+        pos._add_to_cart(dict(row))  # الإجمالي 300
+        self.assertEqual(pos.paid.value(), 300)  # يتبع الإجمالي
+        # لمسة يدوية (دفع جزئي 100): يثبت ولا يتبعه الملء بعدها
+        pos.paid.setValue(100)
+        pos._add_to_cart(dict(row))  # الإجمالي 450
+        self.assertEqual(pos.paid.value(), 100)
+        self.assertIn("350", pos.remain_amt.text())  # المتبقي ديناً
+        # على الحساب: المدفوع 0 ويثبت صفراً حتى مع إضافة صنف
+        self.con.execute("INSERT INTO customers(name) VALUES('زبون اختبار')")
+        self.con.commit()
+        pos.customer_edit.setText("زبون اختبار")
+        self.assertIsNotNone(pos.customer_id)
+        pos._on_account()
+        self.assertEqual(pos.paid.value(), 0)
+        pos._add_to_cart(dict(row))  # الإجمالي 600
+        self.assertEqual(pos.paid.value(), 0)
+        # فاتورة جديدة: الملء التلقائي يعود
+        pos._clear()
+        pos._add_to_cart(dict(row))
+        self.assertEqual(pos.paid.value(), 150)
+        pos.close()
+
+    # -- 4د. كمية الصندوق بلا كسور طويلة: قطعة من صندوق 12 ← «0.08»
+    # لا «0.083333» (أمر شُهدي 2026-12-09).
+    def test_pos_box_qty_no_long_decimal(self):
+        from app.ui.pos import POSPage
+        from app.ui.theme import fmt_box_qty
+        self.assertEqual(fmt_box_qty(1, 12), "0.08")
+        self.assertEqual(fmt_box_qty(12, 12), "1")
+        self.assertEqual(fmt_box_qty(25, 12), "2.08")
+        self.assertEqual(fmt_box_qty(5, 0), "0")
+        pid2 = s.create_product(self.con, "سكر", barcode="3001",
+                                purchase_price=4000, sale_price=500, qty=100,
+                                pack_qty=12, pack_price=5000)
+        pos = POSPage(self.con, dict(ADMIN))
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (pid2,)).fetchone()
+        pos._add_to_cart(dict(row))  # قطعة واحدة من صندوق 12
+        self.assertEqual(pos.lines_table.item(0, 5).text(), "0.08")
+        self.assertEqual(pos.lines_table.item(0, 6).text(), "5,000")
+        pos.close()
+
+    # -- 4هـ. لوحة الإجماليات ثابتة: الإجمالي والمدفوع والمتبقي وزر
+    # الترحيل ظاهرة دائماً بلا تمرير — أمر شُهدي 2026-12-09: «تنزل تحت
+    # عشان تبيع أو ترحل الفاتورة؟ ... دي م طريقة مهنية، اطلع وانزل».
+    def test_pos_totals_visible_without_scrolling(self):
+        from app.ui.pos import POSPage
+        from PySide6.QtCore import QPoint
+        for i, name in enumerate(["سكر", "شاي", "زيت", "عدس", "أرز", "دقيق",
+                                  "ملح", "صابون", "شطة", "بصل", "طماطم", "لبن"]):
+            s.create_product(self.con, name, barcode=f"200{i}",
+                             purchase_price=200, sale_price=300, qty=50)
+        page = POSPage(self.con, dict(ADMIN))
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        for _ in range(10):
+            page._add_to_cart(dict(row))
+        btns = [b for b in page.totals_box.findChildren(QPushButton)
+                if "ترحيل" in b.text()]
+        self.assertEqual(len(btns), 1)
+        for w, h in ((1366, 768), (1024, 768)):
+            page.resize(w, h)
+            page.show()
+            QApplication.processEvents()
+            bottom = btns[0].mapTo(page, QPoint(0, btns[0].height())).y()
+            self.assertLessEqual(bottom, page.height(),
+                                 f"زر الترحيل تحت الطية عند {w}x{h}: أسفله {bottom} من {page.height()}")
+            self.assertTrue(btns[0].isVisibleTo(page))
+        page.close()
+
+    # -- 4و. الكميات بلا «.0»: 5.0 ← «5» في جدول المخزون (أمر شُهدي 2026-12-09).
+    def test_inventory_qty_shows_whole_numbers(self):
+        from app.ui.inventory import InventoryPage
+        s.create_product(self.con, "عدس", barcode="11", purchase_price=2000,
+                         sale_price=3000, qty=5, reorder_level=3)
+        page = InventoryPage(self.con, dict(ADMIN))
+        page.show()
+        self.app.processEvents()
+        found = None
+        for r in range(page.table.rowCount()):
+            if page.table.item(r, 0) and page.table.item(r, 0).text() == "عدس":
+                found = r
+                break
+        self.assertIsNotNone(found, "صف العدس غير ظاهر في جدول المخزون")
+        headers = [page.table.horizontalHeaderItem(c).text()
+                   for c in range(page.table.columnCount())]
+        self.assertEqual(page.table.item(found, headers.index("الكمية")).text(), "5")
+        self.assertEqual(page.table.item(found, headers.index("حد إعادة الطلب")).text(), "3")
+        page.close()
 
     # -- 5. بطاقة العميل مختصرة: بلا الحقول النادرة --
     def test_customer_card_save_and_balance(self):
@@ -359,18 +456,18 @@ class ScreensSmokeTestCase(unittest.TestCase):
         page = ReportsWidget(self.con, dict(ADMIN))
         headers, rows, totals = page._run_report("sales", "2000-01-01", "2100-01-01")
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][5], "300.00")  # الإجمالي بخانتين
-        self.assertIn("300.00 جنيه", totals["إجمالي المبيعات"])
+        self.assertEqual(rows[0][5], "300")  # الإجمالي بلا أصفار زائدة
+        self.assertEqual(totals["إجمالي المبيعات"], "300")
 
     # -- 8. الشاشة الرئيسية: ملخص اليوم فوق زري البيع والترجيع --
     def test_dashboard_shows_summary_and_buttons(self):
         from app.ui.dashboard import DashboardPage
         page = DashboardPage(self.con, dict(ADMIN))
         self.assertIsNotNone(page.summary)
-        self.assertEqual(page.summary.cards["sales_today"][0].text(), "0.00")
-        self.assertEqual(page.summary.cards["sales_today"][1].text(), "جنيه")
-        self.assertEqual(page.summary.cards["cash"][0].text(), "0.00")
-        self.assertEqual(page.summary.cards["cash"][1].text(), "جنيه")
+        self.assertEqual(page.summary.cards["sales_today"][0].text(), "0")
+        self.assertEqual(page.summary.cards["sales_today"][1].text(), "")
+        self.assertEqual(page.summary.cards["cash"][0].text(), "0")
+        self.assertEqual(page.summary.cards["cash"][1].text(), "")
         self.assertIn("الجنيه السوداني", page.hint.text())
         self.assertTrue(page.pos_btn.isEnabled())
         self.assertTrue(page.ret_btn.isEnabled())
@@ -384,10 +481,10 @@ class ScreensSmokeTestCase(unittest.TestCase):
         pos._add_to_cart(dict(row))  # الإجمالي 300
         pos.paid.setValue(500)  # دفع زائد 200
         self.assertIn("الباقي للزبون", pos.remain_cap.text())
-        self.assertIn("200.00", pos.remain_amt.text())
+        self.assertIn("200", pos.remain_amt.text())
         pos.paid.setValue(100)  # دفع جزئي
         self.assertIn("المتبقي", pos.remain_cap.text())
-        self.assertIn("200.00", pos.remain_amt.text())
+        self.assertIn("200", pos.remain_amt.text())
         # عميل عليه دين قديم 450: كتابة اسمه تُظهر التحذير فوراً قبل البيع
         self.con.execute("INSERT INTO customers(name, phone, opening_balance) "
                          "VALUES('زبون مدين', '0911111111', -450)")
@@ -496,7 +593,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         btn = pos._tb_btns["جديدة"]
         vis = btn.visibleRegion().boundingRect()
         self.assertEqual(vis.width(), btn.width())
-        self.assertIn("6,000.00", pos.total_big.text())
+        self.assertIn("6,000", pos.total_big.text())
         win.close()
 
     # -- 15ج. بطاقة الصنف: زر الحفظ يحفظ الكمية عند التعديل أيضاً،
@@ -551,7 +648,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         w._on_actual_edited(r_sugar, 2)
         # مسودة الصابون محفوظة، وخانة السكر عادت لقيمتها السابقة
         self.assertEqual(w._actuals[self.pid], 9)
-        self.assertEqual(w.lines_table.item(r_sugar, 2).text(), "100.0")
+        self.assertEqual(w.lines_table.item(r_sugar, 2).text(), "100")
         w.close()
 
     # -- 15هـ. النوافذ المنبثقة: حجم الفتح لا يقل عن الحد الأدنى لمحتواها —
@@ -828,10 +925,11 @@ class ScreensSmokeTestCase(unittest.TestCase):
         g1 = QRect(total.mapToGlobal(total.rect().topLeft()), total.rect().size())
         g2 = QRect(remain.mapToGlobal(remain.rect().topLeft()), remain.rect().size())
         self.assertFalse(g1.intersects(g2))
-        # الرقم وحده بلا تسمية داخله (التسمية فوقه)؛ والعملة ظاهرة.
+        # الرقم وحده بلا تسمية داخله (التسمية فوقه) وبلا اسم عملة
+        # وبلا أصفار زائدة — أمر شُهدي 2026-12-09.
         self.assertNotIn("الإجمالي", total.text())
         self.assertNotIn("المتبقي", remain.text())
-        self.assertIn("جنيه", total.text())
+        self.assertEqual(total.text(), "0")
         page.close()
 
     # -- 18ج. المخزون: لا «شركة» في أي شاشة (جدول/بحث/بطاقة الصنف) --

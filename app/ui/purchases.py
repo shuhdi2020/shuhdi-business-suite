@@ -7,7 +7,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from ..config import BASE_CURRENCY, currency_decimals, COLORS
 from ..database import get_setting
 from ..services import create_purchase
-from .theme import (fmt_money, fmt_amount, section_label, align_numbers, fit_table,
+from .theme import (fmt_money, fmt_amount, fmt_qty, section_label, align_numbers, fit_table,
                       chain_enter, input_number, msg_error, msg_info, msg_warn,
                       arabic_button_box)
 
@@ -224,7 +224,7 @@ class PurchasesPage(QWidget):
             self.results.setItem(i, 0, QTableWidgetItem(r["name"]))
             self.results.setItem(i, 1, QTableWidgetItem(r["barcode"] or ""))
             self.results.setItem(i, 2, QTableWidgetItem(fmt_amount(self._last_purchase_price(r["id"]), self._cur())))
-            self.results.setItem(i, 3, QTableWidgetItem(str(r["qty"])))
+            self.results.setItem(i, 3, QTableWidgetItem(fmt_qty(r["qty"])))
             self.results.item(i, 0).setData(Qt.UserRole, r["id"])
 
     def _add_selected_result(self):
@@ -248,7 +248,7 @@ class PurchasesPage(QWidget):
         for i, (pid, it) in enumerate(self.lines.items()):
             self.table.setItem(i, 0, QTableWidgetItem(it["name"]))
             self.table.setItem(i, 1, QTableWidgetItem(fmt_amount(it['price'], self._cur())))
-            self.table.setItem(i, 2, QTableWidgetItem(str(it["qty"])))
+            self.table.setItem(i, 2, QTableWidgetItem(fmt_qty(it["qty"])))
             self.table.setItem(i, 3, QTableWidgetItem(fmt_amount(it['price']*it['qty'], self._cur())))
             btn = QPushButton("حذف"); btn.clicked.connect(lambda _c, p=pid: (self.lines.pop(p, None), self._render()))
             self.table.setCellWidget(i, 4, btn)

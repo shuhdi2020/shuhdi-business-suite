@@ -2,7 +2,7 @@
 """السمة الموحدة والصلاحيات والتنسيقات المشتركة."""
 import json
 from PySide6.QtCore import QEvent, QObject, Qt
-from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals, currency_short
+from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals
 
 
 def _perm_list(user):
@@ -51,23 +51,45 @@ def has_perm(user, perm):
     return prefix in perms
 
 
+def _trim_zeros(num_str):
+    """تشذيب الأصفار الزائدة من مبلغ منسق: «3,000.00» ← «3,000»،
+    و«2,500.50» ← «2,500.5»؛ والصفر يبقى «0»."""
+    if "." in num_str:
+        num_str = num_str.rstrip("0").rstrip(".")
+    return num_str or "0"
+
+
 def fmt_money(value, currency=BASE_CURRENCY):
-    """مبلغ منسق مع اسم العملة العربي القصير؛ عدد الخانات العشرية يتبع العملة
-    (جنيه بخانتين، دينار ليبي بثلاث، وباقي العملات بخانتين)."""
+    """مبلغ منسق: رقم فقط بلا اسم عملة وبلا أصفار زائدة؛ فاصلة آلاف محفوظة،
+    وخانات عشرية تظهر فقط عند الحاجة (أمر شُهدي 2026-12-09: بلا «جنيه»
+    وبلا «.00» في كل الشاشات — الأصفار بهذه الطريقة غير مفهومة)."""
     try:
         dec = currency_decimals(currency)
-        return f"{float(value or 0):,.{dec}f} {currency_short(currency)}"
+        return _trim_zeros(f"{float(value or 0):,.{dec}f}")
     except Exception:
-        return f"0.00 {currency_short(currency)}"
+        return "0"
 
 
 def fmt_amount(value, currency=BASE_CURRENCY):
-    """مبلغ منسق بلا كود عملة؛ عدد الخانات يتبع العملة (لعرض الأرقام في الجداول)."""
+    """مبلغ منسق بلا كود عملة وبلا أصفار زائدة (لعرض الأرقام في الجداول)."""
     try:
         dec = currency_decimals(currency)
-        return f"{float(value or 0):,.{dec}f}"
+        return _trim_zeros(f"{float(value or 0):,.{dec}f}")
     except Exception:
-        return "0.00"
+        return "0"
+
+
+def fmt_box_qty(qty, pack):
+    """كمية الصندوق: عدد كامل إن كان كاملاً، وإلا رقم بخانتين عشريتين
+    كحد أقصى بلا أصفار زائدة — قطعة واحدة من صندوق 12 ← «0.08»
+    لا «0.083333» (أمر شُهدي 2026-12-09)."""
+    try:
+        pack = float(pack or 0)
+        if pack <= 0:
+            return "0"
+        return _trim_zeros(f"{float(qty or 0) / pack:.2f}")
+    except Exception:
+        return "0"
 
 
 def fmt_qty(value):

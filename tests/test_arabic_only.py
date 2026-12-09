@@ -98,8 +98,8 @@ class ArabicOnlyTestCase(unittest.TestCase):
         for key in ENTITY_NAMES:
             assert_no_latin(self, entity_name(key), f"كيان سجل {key}")
         from app.ui.theme import fmt_money
-        self.assertEqual(fmt_money(1500, "SDG"), "1,500.00 جنيه")
-        self.assertEqual(fmt_money(1500, "USD"), "1,500.00 دولار")
+        self.assertEqual(fmt_money(1500, "SDG"), "1,500")
+        self.assertEqual(fmt_money(1500, "USD"), "1,500")
 
     # -- 2. أزرار الحوارات عربية --
     def test_message_box_buttons_arabic(self):
@@ -410,7 +410,7 @@ class ArabicOnlyTestCase(unittest.TestCase):
             pos._add_to_cart(dict(row))
             pos.paid.setValue(200)
             pos._confirm()
-            self.assertTrue(any("الباقي للزبون: 50.00 جنيه" in m for m in messages),
+            self.assertTrue(any("الباقي للزبون: 50" in m for m in messages),
                             f"رسالة الباقي غير ظاهرة: {messages}")
             self.assertFalse(any("SDG" in m for m in messages))
             pos.close()

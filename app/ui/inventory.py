@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor
 from ..services import create_product, update_product, set_product_qty, add_flavor, list_flavors, delete_flavor
 from ..config import BASE_CURRENCY, currency_decimals, COLORS, stock_ref_name
 from ..database import get_setting
-from .theme import fmt_money, section_label, align_numbers, fit_table, chain_enter, input_text, msg_error, msg_warn
+from .theme import fmt_money, fmt_qty, section_label, align_numbers, fit_table, chain_enter, input_text, msg_error, msg_warn
 from .barcode import barcode_label_html
 from .printing import print_html
 
@@ -369,7 +369,7 @@ class InventoryPage(QWidget):
             vals = [r["name"], r["barcode"] or "",
                     fmt_money(r["purchase_price"], cur), fmt_money(r["sale_price"], cur),
                     fmt_money(r["dozen_price"] or 0, cur), fmt_money(r["pack_price"] or 0, cur),
-                    str(r["qty"]), str(r["reorder_level"])]
+                    fmt_qty(r["qty"]), fmt_qty(r["reorder_level"])]
             for j, v in enumerate(vals):
                 it = QTableWidgetItem(str(v))
                 # الجدول للعرض فقط — خلية قابلة للكتابة بلا حفظ كانت توهم
@@ -443,7 +443,7 @@ class InventoryPage(QWidget):
             (pid,)).fetchall()
         self.mov.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["created_at"], stock_ref_name(r["ref_type"]), str(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
+            for j, v in enumerate([r["created_at"], stock_ref_name(r["ref_type"]), fmt_qty(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
                 it = QTableWidgetItem(str(v))
                 it.setFlags(it.flags() & ~Qt.ItemIsEditable)
                 self.mov.setItem(i, j, it)

@@ -7,10 +7,10 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCombo
                                QGridLayout, QGroupBox, QFrame, QScrollArea)
 from PySide6.QtGui import QPainter, QColor, QPen, QFont
 from PySide6.QtCore import Qt, QDate
-from ..config import COLORS, BASE_CURRENCY, currency_label, currency_short, role_name
+from ..config import COLORS, BASE_CURRENCY, currency_label, role_name
 from ..database import get_setting
 from ..services import dashboard, profit, low_stock
-from .theme import fmt_money, fmt_amount, stat_card, align_numbers, fit_table
+from .theme import fmt_money, fmt_amount, fmt_qty, stat_card, align_numbers, fit_table
 from .flowlayout import FlowLayout
 class SalesChart(QWidget):
     """أعمدة مبيعات مرسومة يدوياً بـ QPainter — بدون مكتبة خارجية."""
@@ -155,7 +155,7 @@ class SummaryPanel(QWidget):
                         "suppliers_due": COLORS["red"]}
         for key, (val, cur_lab) in self.cards.items():
             val.setText(fmt_amount(d.get(key, 0), curr))
-            cur_lab.setText(currency_short(curr))
+            cur_lab.setText("")  # بلا تسمية عملة — أمر شُهدي 2026-12-09
             if key == "net_profit":
                 color = COLORS["green"] if (d.get(key, 0) or 0) >= 0 else COLORS["red"]
             else:
@@ -171,11 +171,11 @@ class SummaryPanel(QWidget):
         self.low_table.setRowCount(len(lows))
         for i, p in enumerate(lows):
             self.low_table.setItem(i, 0, QTableWidgetItem(p["name"]))
-            qty_cell = QTableWidgetItem(str(p["qty"]))
+            qty_cell = QTableWidgetItem(fmt_qty(p["qty"]))
             qty_cell.setBackground(QColor(COLORS["red_bg"]))
             qty_cell.setForeground(QColor(COLORS["red"]))
             self.low_table.setItem(i, 1, qty_cell)
-            self.low_table.setItem(i, 2, QTableWidgetItem(str(p["reorder_level"])))
+            self.low_table.setItem(i, 2, QTableWidgetItem(fmt_qty(p["reorder_level"])))
         invs = self.con.execute(
             "SELECT i.number, i.date, COALESCE(c.name,'نقدي') cust, i.total, i.remaining FROM sales_invoices i "
             "LEFT JOIN customers c ON c.id=i.customer_id ORDER BY i.id DESC LIMIT 10").fetchall()

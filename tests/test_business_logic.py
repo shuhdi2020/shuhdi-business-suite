@@ -424,11 +424,14 @@ class BusinessLogicTestCase(unittest.TestCase):
 
     def test_money_formatting_follows_currency(self):
         from app.ui.theme import fmt_money
-        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 دينار")  # LYD بثلاث خانات
-        self.assertEqual(fmt_money(13, "LYD"), "13.000 دينار")
-        self.assertEqual(fmt_money(1500, "SDG"), "1,500.00 جنيه")  # SDG بخانتين
-        self.assertEqual(fmt_money(1500, "USD"), "1,500.00 دولار")
-        self.assertEqual(fmt_money(0), "0.00 جنيه")  # الافتراضي SDG
+        # بلا اسم عملة وبلا أصفار زائدة (أمر شُهدي 2026-12-09)؛ الخانات
+        # العشرية تظهر فقط عند الحاجة، وفاصلة الآلاف محفوظة.
+        self.assertEqual(fmt_money(1500, "LYD"), "1,500")  # LYD بثلاث خانات
+        self.assertEqual(fmt_money(13, "LYD"), "13")
+        self.assertEqual(fmt_money(1500, "SDG"), "1,500")  # SDG بخانتين
+        self.assertEqual(fmt_money(1500, "USD"), "1,500")
+        self.assertEqual(fmt_money(2500.5, "SDG"), "2,500.5")
+        self.assertEqual(fmt_money(0), "0")  # الافتراضي SDG
 
     def test_invoice_html_thermal_no_logo(self):
         from app.ui.printing import invoice_html
@@ -438,7 +441,8 @@ class BusinessLogicTestCase(unittest.TestCase):
         html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
         self.assertIn("80mm", html)
         self.assertNotIn("<img", html)  # بدون شعار
-        self.assertIn("300.00", html)  # مبلغ صافٍ بلا كسر سطر
+        self.assertIn("300", html)  # مبلغ صافٍ بلا كسر سطر وبلا أصفار زائدة
+        self.assertNotIn("300.00", html)
         self.assertIn("الجنيه السوداني", html)  # العملة مذكورة مرة واحدة في البيانات
         self.assertNotIn("SDG", html)  # لا رمز لاتيني في الفاتورة
         self.assertIn(number, html)

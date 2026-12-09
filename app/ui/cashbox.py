@@ -68,8 +68,10 @@ def _cur(con):
 
 
 def _fmt(value, currency=BASE_CURRENCY):
+    """مبلغ منسق بلا أصفار زائدة (أمر شُهدي 2026-12-09 — بلا «.00»)."""
     try:
-        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        s = f"{float(value or 0):,.{currency_decimals(currency)}f}"
+        return s.rstrip("0").rstrip(".") if "." in s else s
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -85,7 +87,7 @@ class _MoneyDialog(QDialog):
         self.amount = QDoubleSpinBox()
         self.amount.setRange(0.01, 10_000_000_000)
         self.amount.setDecimals(currency_decimals(_cur(con)))
-        form.addRow(amount_label + f" ({currency_short(_cur(con))}):", self.amount)
+        form.addRow(amount_label + ":", self.amount)
         self.cashbox = QComboBox()
         for row in con.execute("SELECT id, name FROM cashboxes ORDER BY id"):
             self.cashbox.addItem(row["name"], row["id"])
@@ -139,7 +141,7 @@ class CashboxWidget(QWidget):
                                   ("cash_out", "صادر اليوم", COLORS["red"]),
                                   ("net", "صافي اليوم", COLORS["green"] if summ["net"] >= 0 else COLORS["red"])):
             card, val, cur_lab = stat_card(label, _fmt(summ[key], cur0))
-            cur_lab.setText(currency_short(cur0))
+            cur_lab.setText("")  # بلا تسمية عملة — أمر شُهدي 2026-12-09
             val.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {color};")
             self._summ_vals[key] = (val, cur_lab)
             srow.addWidget(card)
@@ -238,7 +240,7 @@ class CashboxWidget(QWidget):
         summ = cashbox_summary(self.con, _today, _today)
         for key, (val, cur_lab) in self._summ_vals.items():
             val.setText(_fmt(summ[key], cur))
-            cur_lab.setText(currency_short(cur))
+            cur_lab.setText("")  # بلا تسمية عملة — أمر شُهدي 2026-12-09
         self._summ_vals["net"][0].setStyleSheet(
             f"font-size: 18px; font-weight: bold; color: {COLORS['green'] if summ['net'] >= 0 else COLORS['red']};")
         boxes = self.con.execute("SELECT * FROM cashboxes ORDER BY id").fetchall()
@@ -377,7 +379,7 @@ class CashboxWidget(QWidget):
         note = QLineEdit()
         form.addRow("من صندوق:", from_box)
         form.addRow("إلى صندوق:", to_box)
-        form.addRow(f"المبلغ ({currency_short(_cur(self.con))}):", amount)
+        form.addRow("المبلغ:", amount)
         form.addRow("ملاحظة:", note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         arabic_button_box(buttons, ok_text="تحويل")
@@ -423,7 +425,7 @@ class CashboxWidget(QWidget):
                                     (open_row["cashbox_id"],)).fetchone()["balance"]
         actual, ok = input_number(
             self, "إغلاق وردية",
-            f"النقد المتوقع في الصندوق: {_fmt(expected, _cur(self.con))} {currency_short(_cur(self.con))}\nأدخل النقد الفعلي الذي تم عدّه:",
+            f"النقد المتوقع في الصندوق: {_fmt(expected, _cur(self.con))}\nأدخل النقد الفعلي الذي تم عدّه:",
             float(expected), 0, 1e12, currency_decimals(_cur(self.con)))
         if not ok:
             return
@@ -435,7 +437,7 @@ class CashboxWidget(QWidget):
         if diff == 0:
             msg_info(self, "مطابقة", "الوردية مطابقة تماماً — لا يوجد فرق.")
         elif diff > 0:
-            msg_warn(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff, _cur(self.con))} {currency_short(_cur(self.con))}.")
+            msg_warn(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff, _cur(self.con))}.")
         else:
-            msg_warn(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff), _cur(self.con))} {currency_short(_cur(self.con))}.")
+            msg_warn(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff), _cur(self.con))}.")
         self.refresh()
