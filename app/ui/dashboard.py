@@ -142,12 +142,15 @@ class SummaryPanel(QWidget):
             "SELECT date, SUM(total) t FROM sales_invoices WHERE date BETWEEN ? AND ? AND status='posted' GROUP BY date ORDER BY date",
             (start, end)).fetchall()
         self.chart.set_data([(r["date"][5:], r["t"] or 0) for r in rows])
-        # منخفض الكمية
+        # منخفض الكمية — تنبيه بالألوان: الكمية بالأحمر لأنها عند الحد أو تحته.
         lows = low_stock(self.con)
         self.low_table.setRowCount(len(lows))
         for i, p in enumerate(lows):
             self.low_table.setItem(i, 0, QTableWidgetItem(p["name"]))
-            self.low_table.setItem(i, 1, QTableWidgetItem(str(p["qty"])))
+            qty_cell = QTableWidgetItem(str(p["qty"]))
+            qty_cell.setBackground(QColor(COLORS["red_bg"]))
+            qty_cell.setForeground(QColor(COLORS["red"]))
+            self.low_table.setItem(i, 1, qty_cell)
             self.low_table.setItem(i, 2, QTableWidgetItem(str(p["reorder_level"])))
         invs = self.con.execute(
             "SELECT i.number, i.date, COALESCE(c.name,'نقدي') cust, i.total, i.remaining FROM sales_invoices i "
@@ -171,8 +174,24 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
+
+        # بطاقة المستخدم الحالية في الأعلى (مثل الأنظمة الكبيرة): الاسم والدور ظاهران بوضوح.
+        self.user_card = QFrame()
+        self.user_card.setStyleSheet(
+            f"QFrame {{ background: white; border: 1px solid {COLORS['grey']}; "
+            f"border-right: 5px solid {COLORS['gold']}; border-radius: 6px; }}")
+        u_lay = QHBoxLayout(self.user_card)
+        u_lay.setContentsMargins(14, 8, 14, 8)
+        self.user_label = QLabel("")
+        self.user_label.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        u_lay.addWidget(self.user_label)
+        u_lay.addStretch()
+        self.user_role = QLabel("")
+        self.user_role.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
+        u_lay.addWidget(self.user_role)
+        lay.addWidget(self.user_card)
 
         # ملخص اليوم أولاً (قابل للتمرير)
         scroll = QScrollArea()
@@ -182,11 +201,11 @@ class DashboardPage(QWidget):
         scroll.setWidget(self.summary)
         lay.addWidget(scroll, 1)
 
-        # شريط أزرق أسفل الملخص: تلميح العملة + زرا البيع والترجيع
+        # شريط أسفل الملخص: تلميح العملة + زرا البيع والترجيع
         bar = QFrame()
         bar.setStyleSheet(
             "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            "stop:0 #0A2A5E, stop:1 #1F5FA8); border: none; }"
+            f"stop:0 {COLORS['navy']}, stop:1 {COLORS['royal']}); border: none; }}"
             "QLabel { background: transparent; color: white; }")
         b_lay = QVBoxLayout(bar)
         b_lay.setContentsMargins(20, 14, 20, 16)
@@ -228,10 +247,17 @@ class DashboardPage(QWidget):
     def set_user(self, user):
         self.user = user
         self.summary.set_user(user)
+        self._refresh_user_card()
+
+    def _refresh_user_card(self):
+        u = self.user or {}
+        self.user_label.setText(f"المستخدم: {u.get('full_name') or u.get('username') or '—'}")
+        self.user_role.setText(f"الدور: {u.get('role') or '—'}")
 
     def refresh(self):
         if self.con is None:
             return
         cur = get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
         self.hint.setText(f"العملة: {currency_label(cur)}")
+        self._refresh_user_card()
         self.summary.refresh()
