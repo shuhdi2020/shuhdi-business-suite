@@ -4,7 +4,7 @@
 التنبيه بالألوان: الكمية عند حد الطلب أو تحته بالأحمر، والقريبة منه بالكهرماني."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
-                               QDialog, QFormLayout, QHeaderView)
+                               QDialog, QFormLayout, QHeaderView, QScrollArea)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from ..services import create_product, update_product, add_flavor, list_flavors, delete_flavor
@@ -26,6 +26,15 @@ class ProductDialog(QDialog):
         self.setMinimumWidth(520)
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
+        # المحتوى داخل منطقة تمرير، وزرا الحفظ/الطباعة مثبتان أسفل النافذة:
+        # على الشاشات القصيرة يتم التمرير للمحتوى ويبقى «حفظ» ظاهراً دائماً.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        content = QWidget()
+        clay = QVBoxLayout(content)
+        clay.setSpacing(6)
+        scroll.setWidget(content)
         dec = currency_decimals(get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY)
         p = product or {}
 
@@ -37,7 +46,7 @@ class ProductDialog(QDialog):
             return s
 
         # --- بيانات الصنف ---
-        lay.addWidget(section_label("بيانات الصنف"))
+        clay.addWidget(section_label("بيانات الصنف"))
         form = QFormLayout()
         self.name = QLineEdit(p.get("name") or "")
         self.barcode = QLineEdit(p.get("barcode") or "")
@@ -57,10 +66,10 @@ class ProductDialog(QDialog):
         form.addRow("التصنيف:", self.category)
         form.addRow("الشركة:", self.company)
         form.addRow("الوحدة:", self.unit)
-        lay.addLayout(form)
+        clay.addLayout(form)
 
         # --- الأسعار ---
-        lay.addWidget(section_label("الأسعار"))
+        clay.addWidget(section_label("الأسعار"))
         form2 = QFormLayout()
         self.buy = spin(p.get("purchase_price"))
         self.sell = spin(p.get("sale_price"))
@@ -77,7 +86,7 @@ class ProductDialog(QDialog):
         form2.addRow("سعر العبوة:", self.pack)
         form2.addRow("عدد القطع في العبوة:", self.pack_qty)
         form2.addRow("سعر الجملة:", self.wholesale)
-        lay.addLayout(form2)
+        clay.addLayout(form2)
         # الأسعار المشتقة ذكية: سعر الدستة = سعر البيع × 12، وسعر العبوة =
         # سعر البيع × عدد القطع في العبوة — تُحسب تلقائياً لحظة كتابة سعر
         # البيع، وإن عدّل المستخدم أحدها يدوياً يتوقف البرنامج عن حسابه
@@ -91,10 +100,10 @@ class ProductDialog(QDialog):
         self.pack.valueChanged.connect(self._on_pack_edited)
         hint = QLabel("سعر الدستة وسعر العبوة يُحسبان تلقائياً من سعر البيع — ويمكنك تعديلهما يدوياً.")
         hint.setStyleSheet(f"color: {COLORS['muted']}; font-size: 12px;")
-        lay.addWidget(hint)
+        clay.addWidget(hint)
 
         # --- المخزون ---
-        lay.addWidget(section_label("المخزون"))
+        clay.addWidget(section_label("المخزون"))
         form3 = QFormLayout()
         self.qty = QDoubleSpinBox()
         self.qty.setRange(0, 10 ** 9)
@@ -104,16 +113,16 @@ class ProductDialog(QDialog):
         self.reorder.setValue(p.get("reorder_level") or 0)
         form3.addRow("الكمية الحالية:", self.qty)
         form3.addRow("حد إعادة الطلب:", self.reorder)
-        lay.addLayout(form3)
+        clay.addLayout(form3)
 
         # --- النكهات (للصنف المحفوظ فقط) ---
-        lay.addWidget(section_label("النكهات — لكل نكهة باركودها"))
+        clay.addWidget(section_label("النكهات — لكل نكهة باركودها"))
         if product:
             self.flav_table = QTableWidget(0, 2)
             self.flav_table.setHorizontalHeaderLabels(["النكهة", "الباركود"])
             self.flav_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
             self.flav_table.setMaximumHeight(120)
-            lay.addWidget(self.flav_table)
+            clay.addWidget(self.flav_table)
             frow = QHBoxLayout()
             self.flav_name = QLineEdit()
             self.flav_name.setPlaceholderText("اسم النكهة")
@@ -127,12 +136,13 @@ class ProductDialog(QDialog):
             frow.addWidget(self.flav_code)
             frow.addWidget(b_flav_add)
             frow.addWidget(b_flav_del)
-            lay.addLayout(frow)
+            clay.addLayout(frow)
             self._refresh_flavors()
         else:
-            lay.addWidget(QLabel("احفظ الصنف أولاً، ثم أضف نكهاته من التعديل."))
+            clay.addWidget(QLabel("احفظ الصنف أولاً، ثم أضف نكهاته من التعديل."))
 
-        # --- أزرار ---
+        # --- أزرار (مثبتة أسفل النافذة دائماً، خارج منطقة التمرير) ---
+        lay.addWidget(scroll, 1)
         brow = QHBoxLayout()
         btn = QPushButton("حفظ")
         btn.setObjectName("gold")
@@ -143,6 +153,13 @@ class ProductDialog(QDialog):
         b_print.clicked.connect(self._print_barcode)
         brow.addWidget(b_print)
         lay.addLayout(brow)
+        # ارتفاع النافذة لا يتجاوز الشاشة أبداً: على الشاشات القصيرة تصغر
+        # النافذة ويتولى التمرير باقي المحتوى، وزر «حفظ» يبقى ظاهراً.
+        try:
+            avail_h = self.screen().availableGeometry().height()
+        except Exception:
+            avail_h = 800
+        self.resize(560, max(420, min(720, avail_h - 60)))
 
     def _set_auto(self, box, value):
         """يضبط قيمة مشتقة برمجياً دون اعتبارها تعديلاً يدوياً من المستخدم."""
