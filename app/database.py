@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS product_flavors(id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id),
   qty_change REAL NOT NULL, cost REAL DEFAULT 0, ref_type TEXT, ref_id INTEGER, note TEXT, created_at TEXT DEFAULT (datetime('now')), user_id INTEGER);
+CREATE TABLE IF NOT EXISTS banks(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  kind TEXT DEFAULT 'بنك', balance REAL DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS bank_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, bank_id INTEGER NOT NULL REFERENCES banks(id),
+  date TEXT DEFAULT (date('now')), direction TEXT NOT NULL, kind TEXT, amount REAL NOT NULL,
+  ref_type TEXT, ref_id INTEGER, note TEXT, user_id INTEGER, created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
   opening_balance REAL DEFAULT 0, region TEXT, sales_rep TEXT, barcode TEXT, landline TEXT, email TEXT,
   start_date TEXT, notes TEXT, customer_type TEXT DEFAULT 'عام', sale_type TEXT DEFAULT 'قطاعي',
@@ -93,7 +98,7 @@ CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY AUTOINCREMENT, cashbox_
 """
 
 DEFAULT_ACCOUNTS = [
-    ("1000","الصندوق","asset"),("1010","الخزينة الرئيسية","asset"),("1100","العملاء","asset"),
+    ("1000","الصندوق","asset"),("1010","الخزينة الرئيسية","asset"),("1020","البنوك والشركات","asset"),("1100","العملاء","asset"),
     ("1200","المخزون","asset"),("1300","المصروفات المدفوعة مقدماً","asset"),
     ("2000","الموردون","liability"),("2100","مستحقات أخرى","liability"),
     ("3000","رأس المال","equity"),("3100","أرباح محتجزة","equity"),
