@@ -153,9 +153,6 @@ class POSPage(QWidget):
         head.addWidget(QLabel("ملاحظات:"), 0, 4)
         self.note = QLineEdit()
         head.addWidget(self.note, 0, 5)
-        b_box = QPushButton("اضغط / لفتح الصندوق")
-        b_box.clicked.connect(self._show_cashbox)
-        head.addWidget(b_box, 1, 0, 1, 2)
         head.addWidget(QLabel("القارئ:"), 1, 2)
         self.barcode = QLineEdit()
         self.barcode.setPlaceholderText("باركود…")
@@ -484,13 +481,6 @@ class POSPage(QWidget):
             f"العميل: {row['name']}\nالهاتف: {row['phone'] or '—'}\n"
             f"المنطقة: {row['region'] or '—'} — المندوب: {row['sales_rep'] or '—'}\n"
             f"نوع البيع: {row['sale_type']} — الرصيد الحالي: {fmt_money(bal, self._cur())}")
-
-    def _show_cashbox(self):
-        row = self.con.execute("SELECT name, balance, currency FROM cashboxes ORDER BY id LIMIT 1").fetchone()
-        if row:
-            QMessageBox.information(self, "الصندوق", f"{row['name']}: الرصيد الحالي {fmt_money(row['balance'], row['currency'] or self._cur())}")
-        else:
-            QMessageBox.warning(self, "الصندوق", "لا يوجد صندوق.")
 
     def _keypad_paid(self):
         dlg = _KeypadDialog(self, "لوحة المفاتيح — المدفوع")
