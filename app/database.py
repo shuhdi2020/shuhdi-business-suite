@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """قاعدة البيانات SQLite — المخطط الكامل + دليل حسابات افتراضي + أدوار.
 لا توجد بيانات تجريبية للعمليات (لا أصناف ولا فواتير وهمية)؛ فقط
-دليل حسابات وأدوار وعملة أساسية LYD (دينار ليبي، 3 خانات عشرية).
+دليل حسابات وأدوار وعملة أساسية SDG (الجنيه السوداني، خانة عشرية 2).
 حقول بطاقة العميل من مواصفة دلفي: المنطقة، المندوب، الباركود، نوع الزبون
 (عام/خاص)، نوع البيع (قطاعي/جملة1/جملة2/تكلفة)، خصم مكتسب/مسموح به،
 تصنيف مورد/زبون. إشارة رصيد أول المدة (دلفي): سالب = العميل مدين لنا
@@ -9,7 +9,7 @@
 """
 import sqlite3, json
 from pathlib import Path
-from .config import db_path, BASE_CURRENCY
+from .config import db_path, BASE_CURRENCY, CURRENCIES
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
@@ -41,13 +41,13 @@ CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT, name 
   opening_balance REAL DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS sales_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, customer_id INTEGER,
   date TEXT DEFAULT (date('now')), subtotal REAL DEFAULT 0, discount REAL DEFAULT 0, total REAL DEFAULT 0,
-  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'LYD',
+  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'SDG',
   exchange_rate REAL DEFAULT 1, status TEXT DEFAULT 'posted', user_id INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS sales_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES sales_invoices(id),
   product_id INTEGER, name TEXT, qty REAL, price REAL, cost REAL, discount REAL DEFAULT 0, total REAL);
 CREATE TABLE IF NOT EXISTS purchase_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, supplier_id INTEGER,
   date TEXT DEFAULT (date('now')), subtotal REAL DEFAULT 0, discount REAL DEFAULT 0, expenses REAL DEFAULT 0, total REAL DEFAULT 0,
-  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'LYD',
+  paid REAL DEFAULT 0, remaining REAL DEFAULT 0, payment_type TEXT DEFAULT 'cash', currency TEXT DEFAULT 'SDG',
   exchange_rate REAL DEFAULT 1, status TEXT DEFAULT 'posted', user_id INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS purchase_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES purchase_invoices(id),
   product_id INTEGER, name TEXT, qty REAL, price REAL, total REAL);
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT, party_
   amount REAL, direction TEXT, method TEXT DEFAULT 'cash', cashbox_id INTEGER, date TEXT DEFAULT (date('now')),
   ref_type TEXT, ref_id INTEGER, note TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS cashboxes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, opening_balance REAL DEFAULT 0,
-  balance REAL DEFAULT 0, currency TEXT DEFAULT 'LYD');
+  balance REAL DEFAULT 0, currency TEXT DEFAULT 'SDG');
 CREATE TABLE IF NOT EXISTS cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, cashbox_id INTEGER NOT NULL,
   amount REAL, direction TEXT, kind TEXT, ref_type TEXT, ref_id INTEGER, date TEXT DEFAULT (datetime('now')), note TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS vouchers(id INTEGER PRIMARY KEY AUTOINCREMENT, number TEXT UNIQUE, kind TEXT NOT NULL,
@@ -121,11 +121,21 @@ CUSTOMER_COLUMNS = {
 }
 
 def _migrate(con):
-    """إضافة أعمدة بطاقة العميل (دلفي) إن كانت قاعدة البيانات قديمة."""
+    """إضافة أعمدة بطاقة العميل (دلفي) إن كانت قاعدة البيانات قديمة،
+    وإضافة العملات القياسية الناقصة إلى جدول العملات (دون تغيير العملة
+    الأساسية المخزنة في قاعدة بيانات قائمة — مبالغها مسجلة بتلك العملة)."""
     have = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
     for col, ddl in CUSTOMER_COLUMNS.items():
         if col not in have:
             con.execute(f"ALTER TABLE customers ADD COLUMN {col} {ddl}")
+    for code, (name, _dec) in CURRENCIES.items():
+        con.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES(?,?,0)",
+                    (code, name))
+    # تأكيد وجود عملة أساسية واحدة: إن لم توجد، تُجعل عملة الإعدادات
+    # المخزنة (أو الافتراضية SDG) أساسية.
+    if not con.execute("SELECT 1 FROM currencies WHERE is_base=1 LIMIT 1").fetchone():
+        base = get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        con.execute("UPDATE currencies SET is_base=1 WHERE code=?", (base,))
     for tbl, ddl in (("assets", """(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, code TEXT,
   category TEXT, purchase_date TEXT, purchase_value REAL DEFAULT 0, current_value REAL DEFAULT 0,
   location TEXT, note TEXT, created_at TEXT DEFAULT (datetime('now')))"""),
@@ -140,8 +150,12 @@ def init_db(path=None):
         cur.execute("INSERT OR IGNORE INTO chart_of_accounts(code,name,type) VALUES(?,?,?)", (code, name, typ))
     for name, perms in DEFAULT_ROLES.items():
         cur.execute("INSERT OR IGNORE INTO roles(name,permissions) VALUES(?,?)", (name, json.dumps(perms, ensure_ascii=False)))
-    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('LYD','الدينار الليبي',1)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('SDG','الجنيه السوداني',1)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('LYD','الدينار الليبي',0)")
     cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('USD','الدولار الأمريكي',0)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('SAR','الريال السعودي',0)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('AED','الدرهم الإماراتي',0)")
+    cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('EGP','الجنيه المصري',0)")
     cur.execute("INSERT OR IGNORE INTO currencies(code,name,is_base) VALUES('EUR','اليورو',0)")
     cur.execute("INSERT OR IGNORE INTO warehouses(name) VALUES('المخزن الرئيسي')")
     cur.execute("INSERT OR IGNORE INTO cashboxes(name,opening_balance,balance) VALUES('الصندوق الرئيسي',0,0)")

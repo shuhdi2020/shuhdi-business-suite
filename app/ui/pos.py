@@ -4,20 +4,22 @@
   تعديل كمية F3 | إدخال الكمية F6 | حذف صنف F12 | تحديث Ctrl+R | الطباعات F11 |
   البطاقة F10 | ترحيل فاتورة F5 | طباعة F1
 - رأس الفاتورة: رقم فاتورة (ترقيم 97000001…)، العميل بإكمال تلقائي، ملاحظات.
-- جدول أصناف الفاتورة بأعمدة دلفي التسعة.
+- جدول أصناف الفاتورة بتسعة أعمدة بعربي واضح.
 - شبكة أصناف سريعة مرقمة 00–31، ولوحة إجماليات (خصم/إجمالي/مدفوع/متبقي).
 - عند الترحيل والمدفوع ≠ الإجمالي: رسالة دلفي حرفياً قبل تسجيل الفرق ديناً على العميل.
 الاعتماد عبر services.create_sale (قيد مزدوج + مخزون + صندوق)، والطباعة عبر printing.py.
 """
+import math
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
                                QTextBrowser, QDialog, QInputDialog, QGridLayout, QScrollArea,
                                QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
+from ..config import BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
 from ..database import get_setting, set_setting
-from .theme import has_perm, fmt_money, align_numbers, page_icon_button, fit_table
+from .theme import has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button, fit_table
 from .printing import invoice_html, print_html
 
 CREDIT_CONFIRM_MSG = ("عفواً.. المدفوع لا يساوي إجمالي الفاتورة. "
@@ -74,6 +76,19 @@ class _KeypadDialog(QDialog):
 
 
 class POSPage(QWidget):
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
+    def _apply_currency(self):
+        """خانات المبالغ (خصم/مدفوع) تتبع العملة الحالية."""
+        dec = currency_decimals(self._cur())
+        self.discount.setDecimals(dec)
+        self.paid.setDecimals(dec)
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -151,8 +166,8 @@ class POSPage(QWidget):
         self.lines_table = QTableWidget(0, 9)
         self.lines_table.setMinimumHeight(180)
         self.lines_table.setHorizontalHeaderLabels(
-            ["رقم الصنف", "الوصف", "رقم الكود D", "ك بالقطعة", "سعر القطعة",
-             "ك بالصندوق", "سعر صندوق", "القيمة", "العبوة"])
+            ["رقم الصنف", "الوصف", "الكود", "الكمية بالقطعة", "سعر القطعة",
+             "الكمية بالصندوق", "سعر الصندوق", "القيمة", "الوحدة"])
         self.lines_table.cellDoubleClicked.connect(self._lines_double_clicked)
         lay.addWidget(self.lines_table, 1)
 
@@ -174,24 +189,32 @@ class POSPage(QWidget):
         totals = QVBoxLayout(totals_box)
         totals.setSpacing(6)
         self.discount = QDoubleSpinBox()
-        self.discount.setRange(0, 10**9); self.discount.setDecimals(3); self.discount.setPrefix("خصم: ")
+        self.discount.setRange(0, 10**9); self.discount.setDecimals(currency_decimals(self._cur())); self.discount.setPrefix("خصم: ")
         self.discount.valueChanged.connect(self._recalc)
         totals.addWidget(self.discount)
-        self.total_big = QLabel("الإجمالي النهائي: 0.000")
+        self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
         self.total_big.setStyleSheet("font-size: 24px; font-weight: bold; color: #FFD34D; background: #1F5FA8; padding: 6px; border-radius: 3px;")
         totals.addWidget(self.total_big)
         self.paid = QDoubleSpinBox()
-        self.paid.setRange(0, 10**9); self.paid.setDecimals(3); self.paid.setPrefix("المدفوع: ")
+        self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur())); self.paid.setPrefix("المدفوع: ")
         self.paid.setStyleSheet("font-size: 20px; font-weight: bold; color: #1E8E5A; background: #E6F4EA; border: 2px solid #1E8E5A;")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
-        self.remain_label = QLabel("المتبقي: 0.000")
+        self.remain_label = QLabel("المتبقي: 0.00 SDG")
         self.remain_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #1F5FA8; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
         quick = QHBoxLayout()
-        for amt in (750, 500, 250, 0):
-            b = QPushButton(str(amt) if amt else "000")
-            b.clicked.connect(lambda _c, a=amt: self.paid.setValue(a))
+        # أزرار الدفع السريع نسبية للإجمالي: المبلغ الدقيق + التقريب لأعلى
+        # لأقرب 100 / 500 / 1000 — لا مبالغ مقطوعة ثابتة.
+        self._quick_btns = {}
+        for key, tip in (("exact", "المبلغ الدقيق"),
+                         ("up100", "التقريب لأعلى لأقرب 100"),
+                         ("up500", "التقريب لأعلى لأقرب 500"),
+                         ("up1000", "التقريب لأعلى لأقرب 1000")):
+            b = QPushButton("—")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c, k=key: self._quick_pay(k))
+            self._quick_btns[key] = b
             quick.addWidget(b)
         b_pad = QPushButton("مفاتيح  F4")
         b_pad.clicked.connect(self._keypad_paid)
@@ -245,6 +268,7 @@ class POSPage(QWidget):
     def refresh(self):
         if self.con is None:
             return
+        self._apply_currency()
         self.inv_label.setText(f"رقم الفاتورة: {_invoice_number(self.con)}")
         self._load_quick_grid()
         self._render_lines()
@@ -257,7 +281,7 @@ class POSPage(QWidget):
         rows = self.con.execute(
             "SELECT id, name, barcode, sale_price, qty FROM products WHERE active=1 ORDER BY id LIMIT 32").fetchall()
         for i, r in enumerate(rows):
-            b = QPushButton(f"{i:02d}\n{r['name']}\n{float(r['sale_price']):,.3f}")
+            b = QPushButton(f"{i:02d}\n{r['name']}\n{fmt_amount(r['sale_price'], self._cur())}")
             b.setMinimumSize(110, 64)
             b.clicked.connect(lambda _c, row=dict(r): self._add_to_cart(row))
             self.grid.addWidget(b, i // 5, i % 5)
@@ -311,8 +335,8 @@ class POSPage(QWidget):
     def _render_lines(self):
         self.lines_table.setRowCount(len(self.cart))
         for i, (pid, it) in enumerate(self.cart.items()):
-            vals = [str(pid), it["name"], it["code"], f"{it['qty']:g}", f"{it['price']:,.3f}",
-                    "0", "0.000", f"{it['price'] * it['qty']:,.3f}", it["unit"]]
+            vals = [str(pid), it["name"], it["code"], f"{it['qty']:g}", fmt_amount(it['price'], self._cur()),
+                    "0", fmt_amount(0, self._cur()), fmt_amount(it['price'] * it['qty'], self._cur()), it["unit"]]
             for j, v in enumerate(vals):
                 self.lines_table.setItem(i, j, QTableWidgetItem(v))
         align_numbers(self.lines_table, (3, 4, 5, 6, 7))
@@ -323,11 +347,40 @@ class POSPage(QWidget):
         subtotal = sum(it["price"] * it["qty"] for it in self.cart.values())
         return round(subtotal, 3), round(max(0.0, subtotal - self.discount.value()), 3)
 
+    def _quick_values(self, total):
+        """قيم أزرار الدفع السريع لإجمالي معين: الدقيق + التقريب لأعلى
+        لأقرب 100/500/1000 (قيم مميزة دائماً — إن تطابقت قيمتان تُرفع الأكبر خطوة)."""
+        vals = {"exact": total}
+        seen = {total}
+        for key, step in (("up100", 100), ("up500", 500), ("up1000", 1000)):
+            v = math.ceil(total / step) * step
+            if v <= total:
+                v += step
+            while v in seen:
+                v += step
+            seen.add(v)
+            vals[key] = v
+        return vals
+
+    def _quick_pay(self, key):
+        _sub, total = self._totals()
+        if total <= 0:
+            return
+        self.paid.setValue(self._quick_values(total)[key])
+
     def _recalc(self):
         _sub, total = self._totals()
         paid = min(self.paid.value(), total) if total else self.paid.value()
-        self.total_big.setText(f"الإجمالي النهائي: {total:,.3f}")
-        self.remain_label.setText(f"المتبقي: {total - paid:,.3f}")
+        cur = self._cur()
+        self.total_big.setText(f"الإجمالي النهائي: {fmt_money(total, cur)}")
+        self.remain_label.setText(f"المتبقي: {fmt_money(total - paid, cur)}")
+        for key, b in self._quick_btns.items():
+            if total <= 0:
+                b.setEnabled(False)
+                b.setText("المبلغ الدقيق" if key == "exact" else "—")
+            else:
+                b.setEnabled(True)
+                b.setText(fmt_amount(self._quick_values(total)[key], cur))
         self.sale_kind.setText("مبيعات آجلة" if (self.customer_id and total - paid > 0) else "مبيعات نقدية")
 
     def _selected_pid(self):
@@ -359,7 +412,7 @@ class POSPage(QWidget):
             QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
             return
         it = self.cart[pid]
-        price, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر {it['name']}:", it["price"], 0, 10**9, 3)
+        price, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر {it['name']}:", it["price"], 0, 10**9, currency_decimals(self._cur()))
         if ok:
             it["price"] = price
             self._render_lines()
@@ -402,12 +455,12 @@ class POSPage(QWidget):
             self, "بطاقة العميل",
             f"العميل: {row['name']}\nالهاتف: {row['phone'] or '—'}\n"
             f"المنطقة: {row['region'] or '—'} — المندوب: {row['sales_rep'] or '—'}\n"
-            f"نوع البيع: {row['sale_type']} — الرصيد الحالي: {bal:,.3f}")
+            f"نوع البيع: {row['sale_type']} — الرصيد الحالي: {fmt_money(bal, self._cur())}")
 
     def _show_cashbox(self):
-        row = self.con.execute("SELECT name, balance FROM cashboxes ORDER BY id LIMIT 1").fetchone()
+        row = self.con.execute("SELECT name, balance, currency FROM cashboxes ORDER BY id LIMIT 1").fetchone()
         if row:
-            QMessageBox.information(self, "الصندوق", f"{row['name']}: الرصيد الحالي {float(row['balance']):,.3f} LYD")
+            QMessageBox.information(self, "الصندوق", f"{row['name']}: الرصيد الحالي {fmt_money(row['balance'], row['currency'] or self._cur())}")
         else:
             QMessageBox.warning(self, "الصندوق", "لا يوجد صندوق.")
 
@@ -563,7 +616,7 @@ class POSPage(QWidget):
             except Exception as e:
                 QMessageBox.critical(dlg, "خطأ", str(e))
                 return
-            QMessageBox.information(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {amount:,.3f}.")
+            QMessageBox.information(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {fmt_money(amount, self._cur())}.")
             dlg.accept()
             self.refresh()
         btn.clicked.connect(_do)

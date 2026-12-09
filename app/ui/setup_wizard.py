@@ -6,6 +6,7 @@
 from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QFormLayout, QLineEdit,
                                QComboBox, QLabel, QMessageBox)
 from PySide6.QtCore import Qt
+from ..config import BASE_CURRENCY, CURRENCIES
 from ..database import set_setting, get_setting
 from ..services import create_user
 
@@ -30,8 +31,8 @@ class SetupWizard(QWizard):
         f1 = QFormLayout()
         self.store_name = QLineEdit(get_setting(con, "store_name", ""))
         self.store_name.setPlaceholderText("اختياري — يُترك فارغاً إلى حين الاتفاق على الاسم")
-        self.currency = QComboBox(); self.currency.addItems(["LYD", "USD", "EUR"])
-        self.currency.setCurrentText(get_setting(con, "base_currency", "LYD") or "LYD")
+        self.currency = QComboBox(); self.currency.addItems(list(CURRENCIES))
+        self.currency.setCurrentText(get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY)
         f1.addRow("اسم المحل:", self.store_name)
         f1.addRow("العملة الأساسية:", self.currency)
         p1.setLayout(f1)

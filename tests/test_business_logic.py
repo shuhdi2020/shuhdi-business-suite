@@ -10,7 +10,7 @@
 - كل اختبار ينشئ قاعدة بيانات SQLite نظيفة خاصة به في الذاكرة عبر
   init_db(':memory:')، فلا يشارك اختبارٌ بياناتِ اختبارٍ آخر.
 - لا يستورد هذا الملف PySide6 إطلاقاً: منطق الأعمال مستقل عن الواجهة.
-- العملة: الدينار الليبي LYD بثلاث خانات عشرية.
+- العملة الافتراضية: الجنيه السوداني SDG بخانتين عشريتين (LYD بثلاث).
 """
 import json
 import sys
@@ -422,11 +422,13 @@ class BusinessLogicTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.create_employee(self.con, "")
 
-    def test_money_formatting_three_decimals(self):
+    def test_money_formatting_follows_currency(self):
         from app.ui.theme import fmt_money
-        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 LYD")
+        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 LYD")  # LYD بثلاث خانات
         self.assertEqual(fmt_money(13, "LYD"), "13.000 LYD")
-        self.assertEqual(fmt_money(0), "0.000 LYD")
+        self.assertEqual(fmt_money(1500, "SDG"), "1,500.00 SDG")  # SDG بخانتين
+        self.assertEqual(fmt_money(1500, "USD"), "1,500.00 USD")
+        self.assertEqual(fmt_money(0), "0.00 SDG")  # الافتراضي SDG
 
     def test_invoice_html_thermal_no_logo(self):
         from app.ui.printing import invoice_html
@@ -436,7 +438,7 @@ class BusinessLogicTestCase(unittest.TestCase):
         html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
         self.assertIn("80mm", html)
         self.assertNotIn("<img", html)  # بدون شعار
-        self.assertIn("300.000", html)  # ثلاث خانات عشرية
+        self.assertIn("300.00 SDG", html)  # SDG بخانتين
         self.assertIn(number, html)
 
 

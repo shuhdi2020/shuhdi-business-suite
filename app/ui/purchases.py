@@ -4,11 +4,24 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
                                QInputDialog)
 from PySide6.QtCore import Qt
+from ..config import BASE_CURRENCY, currency_decimals
+from ..database import get_setting
 from ..services import create_purchase
-from .theme import fmt_money, section_label, align_numbers, fit_table
+from .theme import fmt_money, fmt_amount, section_label, align_numbers, fit_table
 
 
 class PurchasesPage(QWidget):
+    def _cur(self):
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
+    def _apply_currency(self):
+        dec = currency_decimals(self._cur())
+        for sp in (self.discount, self.expenses, self.paid):
+            sp.setDecimals(dec)
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -53,7 +66,7 @@ class PurchasesPage(QWidget):
         lay.addLayout(form)
 
         tot = QHBoxLayout()
-        self.total_label = QLabel("الإجمالي: 0.000"); self.total_label.setObjectName("cardValue")
+        self.total_label = QLabel("الإجمالي: 0.00"); self.total_label.setObjectName("cardValue")
         self.remain_label = QLabel("المتبقي: 0.000")
         tot.addWidget(self.total_label); tot.addWidget(self.remain_label); tot.addStretch()
         lay.addLayout(tot)
@@ -86,7 +99,7 @@ class PurchasesPage(QWidget):
             "LEFT JOIN suppliers s ON s.id=i.supplier_id ORDER BY i.id DESC LIMIT 15").fetchall()
         self.hist.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["number"], r["date"], r["sup"], fmt_money(r["total"]), fmt_money(r["remaining"])]):
+            for j, v in enumerate([r["number"], r["date"], r["sup"], fmt_money(r["total"], self._cur()), fmt_money(r["remaining"], self._cur())]):
                 self.hist.setItem(i, j, QTableWidgetItem(str(v)))
         align_numbers(self.results, (2, 3))
         align_numbers(self.table, (1, 2, 3))
@@ -104,7 +117,7 @@ class PurchasesPage(QWidget):
         for i, r in enumerate(rows):
             self.results.setItem(i, 0, QTableWidgetItem(r["name"]))
             self.results.setItem(i, 1, QTableWidgetItem(r["barcode"] or ""))
-            self.results.setItem(i, 2, QTableWidgetItem(f"{r['purchase_price']:.3f}"))
+            self.results.setItem(i, 2, QTableWidgetItem(fmt_amount(r['purchase_price'], self._cur())))
             self.results.setItem(i, 3, QTableWidgetItem(str(r["qty"])))
             self.results.item(i, 0).setData(Qt.UserRole, r["id"])
 
@@ -122,9 +135,9 @@ class PurchasesPage(QWidget):
         self.table.setRowCount(len(self.lines))
         for i, (pid, it) in enumerate(self.lines.items()):
             self.table.setItem(i, 0, QTableWidgetItem(it["name"]))
-            self.table.setItem(i, 1, QTableWidgetItem(f"{it['price']:.3f}"))
+            self.table.setItem(i, 1, QTableWidgetItem(fmt_amount(it['price'], self._cur())))
             self.table.setItem(i, 2, QTableWidgetItem(str(it["qty"])))
-            self.table.setItem(i, 3, QTableWidgetItem(f"{it['price']*it['qty']:.3f}"))
+            self.table.setItem(i, 3, QTableWidgetItem(fmt_amount(it['price']*it['qty'], self._cur())))
             btn = QPushButton("حذف"); btn.clicked.connect(lambda _c, p=pid: (self.lines.pop(p, None), self._render()))
             self.table.setCellWidget(i, 4, btn)
         self._recalc()
@@ -153,8 +166,8 @@ class PurchasesPage(QWidget):
 
     def _recalc(self):
         total = self._totals()
-        self.total_label.setText(f"الإجمالي: {fmt_money(total)}")
-        self.remain_label.setText(f"المتبقي: {fmt_money(total - min(self.paid.value(), total))}")
+        self.total_label.setText(f"الإجمالي: {fmt_money(total, self._cur())}")
+        self.remain_label.setText(f"المتبقي: {fmt_money(total - min(self.paid.value(), total), self._cur())}")
 
     def _clear(self):
         self.lines.clear(); self.discount.setValue(0); self.expenses.setValue(0); self.paid.setValue(0); self._render()

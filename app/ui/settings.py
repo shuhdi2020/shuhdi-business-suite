@@ -48,11 +48,11 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, db_path, backup_dir
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, db_path, backup_dir
     from ..database import init_db, get_setting, set_setting
     from .printing import available_printers
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, db_path, backup_dir
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, db_path, backup_dir
     from app.database import init_db, get_setting, set_setting
     from app.ui.printing import available_printers
 
@@ -123,7 +123,11 @@ class SettingsWidget(QWidget):
         row.addWidget(self.store_name)
         row.addWidget(QLabel("العملة الأساسية:"))
         self.base_currency = QComboBox()
+        self.base_currency.currentIndexChanged.connect(self._on_currency_changed)
         row.addWidget(self.base_currency)
+        self.currency_decimals_label = QLabel("")
+        self.currency_decimals_label.setStyleSheet(f"color:{COLORS['muted']};")
+        row.addWidget(self.currency_decimals_label)
         self.save_general_btn = QPushButton("حفظ البيانات العامة")
         self.save_general_btn.clicked.connect(self._on_save_general)
         row.addWidget(self.save_general_btn)
@@ -213,6 +217,7 @@ class SettingsWidget(QWidget):
         idx = self.base_currency.findData(base)
         if idx >= 0:
             self.base_currency.setCurrentIndex(idx)
+        self._update_decimals_label()
         self.currencies_table.setRowCount(len(currencies))
         for i, c in enumerate(currencies):
             rate = self.con.execute(
@@ -233,6 +238,15 @@ class SettingsWidget(QWidget):
         self.backup_info.setText(
             f"ملف قاعدة البيانات الحالي: {db_path()}\n"
             f"مجلد النسخ التلقائي: {get_setting(self.con, 'auto_backup_dir', '') or backup_dir()}")
+
+    def _on_currency_changed(self):
+        self._update_decimals_label()
+
+    def _update_decimals_label(self):
+        code = self.base_currency.currentData()
+        if code:
+            self.currency_decimals_label.setText(
+                f"الخانات العشرية: {currency_decimals(code)} — تُطبق على كل المبالغ في النظام")
 
     # ---------- حفظ ----------
     def _on_save_general(self):

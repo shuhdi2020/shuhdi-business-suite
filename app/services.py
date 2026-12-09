@@ -4,6 +4,7 @@
 تكلفة المخزون: المتوسط المرجح المتحرك، ولا تتغير تكلفة المعاملات التاريخية.
 """
 import hashlib
+from .config import BASE_CURRENCY
 from .database import account_id, get_setting
 from .models.accounting import post_journal
 
@@ -54,7 +55,7 @@ def _cashbox(con, cashbox_id, amount, direction, kind, ref_id, user_id):
     con.execute("INSERT INTO cash_movements(cashbox_id,amount,direction,kind,ref_type,ref_id,user_id) VALUES(?,?,?,?,?,?,?)",
                 (cashbox_id, amount, direction, kind, kind, ref_id, user_id))
 
-def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", currency="LYD", exchange_rate=1.0,
+def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", currency=BASE_CURRENCY, exchange_rate=1.0,
                     discount=0, expenses=0, cashbox_id=1, user_id=None):
     """lines: [(product_id, qty, price)] — يحدّث المخزون (متوسط مرجح) وحساب المورد والصندوق والقيد."""
     if not lines: raise ValueError("فاتورة الشراء فارغة")
@@ -80,7 +81,7 @@ def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", curren
     audit(con, user_id, "create", "purchase_invoices", inv_id, number)
     con.commit(); return inv_id, number, total
 
-def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency="LYD", exchange_rate=1.0,
+def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency=BASE_CURRENCY, exchange_rate=1.0,
                 discount=0, cashbox_id=1, user_id=None, allow_credit=True, number=None):
     """lines: [(product_id, qty, price)] — البيع الآجل مسموح فقط إن allow_credit.
     يخصم المخزون، ويحسب COGS بالمتوسط المرجح وقت البيع (مخزّن في السطر ولا يتغير لاحقاً).

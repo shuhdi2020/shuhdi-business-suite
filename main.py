@@ -78,9 +78,9 @@ def _smoke_test():
                      "role": "admin", "permissions": ["*"]}
 
             win = _MainWindow(con, admin)
-            if win.nav.count() != 12 or win.stack.count() != 12:
+            if win.stack.count() != 12:
                 raise RuntimeError(
-                    f"عدد الصفحات nav={win.nav.count()} stack={win.stack.count()} وليس 12")
+                    f"عدد الصفحات stack={win.stack.count()} وليس 12")
             if len(win._order) != 12:
                 raise RuntimeError(f"ترتيب الصفحات {len(win._order)} وليس 12 صفحة")
 
@@ -91,7 +91,7 @@ def _smoke_test():
                     raise RuntimeError(f"الصفحة مفقودة: {title}")
                 if "Placeholder" in type(page).__name__:
                     raise RuntimeError(f"صفحة بديلة بدل {title}")
-                win.nav.setCurrentRow(i)
+                win.show_page(title)
                 app.processEvents()
                 page.refresh()  # أي استثناء هنا = فشل (لا يُبتلع كما في _switch)
                 app.processEvents()

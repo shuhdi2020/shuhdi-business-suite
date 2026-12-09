@@ -5,7 +5,9 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
                                QDialog, QFormLayout, QTabWidget)
 from PySide6.QtCore import Qt
 from ..services import create_product
-from .theme import fmt_money, section_label, align_numbers, fit_table
+from ..config import BASE_CURRENCY, currency_decimals
+from ..database import get_setting
+from .theme import fmt_money, fmt_amount, section_label, align_numbers, fit_table
 
 
 class ProductDialog(QDialog):
@@ -26,8 +28,9 @@ class ProductDialog(QDialog):
             idx = self.category.findData(product["category_id"])
             if idx >= 0: self.category.setCurrentIndex(idx)
         self.unit = QLineEdit(product["unit"] if product else "قطعة")
-        self.buy = QDoubleSpinBox(); self.buy.setRange(0, 10**9); self.buy.setValue(product["purchase_price"] if product else 0)
-        self.sell = QDoubleSpinBox(); self.sell.setRange(0, 10**9); self.sell.setValue(product["sale_price"] if product else 0)
+        dec = currency_decimals(get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY)
+        self.buy = QDoubleSpinBox(); self.buy.setRange(0, 10**9); self.buy.setDecimals(dec); self.buy.setValue(product["purchase_price"] if product else 0)
+        self.sell = QDoubleSpinBox(); self.sell.setRange(0, 10**9); self.sell.setDecimals(dec); self.sell.setValue(product["sale_price"] if product else 0)
         self.qty = QDoubleSpinBox(); self.qty.setRange(0, 10**9); self.qty.setValue(product["qty"] if product else 0)
         self.reorder = QDoubleSpinBox(); self.reorder.setRange(0, 10**9); self.reorder.setValue(product["reorder_level"] if product else 0)
         form.addRow("اسم الصنف:", self.name)
@@ -70,6 +73,13 @@ class ProductDialog(QDialog):
 
 
 class InventoryPage(QWidget):
+    def _cur(self):
+        """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -128,8 +138,8 @@ class InventoryPage(QWidget):
         rows = self.con.execute(sql, params).fetchall()
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            vals = [r["name"], r["barcode"] or "", r["cat"], fmt_money(r["purchase_price"]),
-                    fmt_money(r["sale_price"]), str(r["qty"]), str(r["reorder_level"])]
+            vals = [r["name"], r["barcode"] or "", r["cat"], fmt_money(r["purchase_price"], self._cur()),
+                    fmt_money(r["sale_price"], self._cur()), str(r["qty"]), str(r["reorder_level"])]
             for j, v in enumerate(vals):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
             self.table.item(i, 0).setData(Qt.UserRole, r["id"])
@@ -176,7 +186,7 @@ class InventoryPage(QWidget):
             (pid,)).fetchall()
         self.mov.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["created_at"], r["ref_type"] or "", str(r["qty_change"]), fmt_money(r["cost"]), str(r["ref_id"] or "")]):
+            for j, v in enumerate([r["created_at"], r["ref_type"] or "", str(r["qty_change"]), fmt_money(r["cost"], self._cur()), str(r["ref_id"] or "")]):
                 self.mov.setItem(i, j, QTableWidgetItem(str(v)))
         align_numbers(self.mov, (2, 3))
         fit_table(self.mov, 4)

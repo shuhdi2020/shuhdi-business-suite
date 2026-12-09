@@ -48,12 +48,12 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals
     from ..database import init_db, get_setting
     from ..services import create_inventory_count, approve_inventory_count
     from .printing import table_html, print_html
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals
     from app.database import init_db, get_setting
     from app.services import create_inventory_count, approve_inventory_count
     from app.ui.printing import table_html, print_html
@@ -62,9 +62,17 @@ COUNT_KINDS = ["يومي", "شهري", "ربع سنوي", "نصف سنوي", "س
                "حسب صنف", "تصنيف", "شامل"]
 
 
-def _fmt(value):
+def _cur(con):
+    """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
     try:
-        return f"{float(value or 0):,.3f}"
+        return get_setting(con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+    except Exception:
+        return BASE_CURRENCY
+
+
+def _fmt(value, currency=BASE_CURRENCY):
+    try:
+        return f"{float(value or 0):,.{currency_decimals(currency)}f}"
     except (TypeError, ValueError):
         return "" if value is None else str(value)
 
@@ -281,7 +289,7 @@ class CountsWidget(QWidget):
             diff = round(actual - ln["book_qty"], 3)
             diff_value = round(diff * (ln["avg_cost"] or 0), 3)
             values = [ln["name"], str(ln["book_qty"]), str(actual), str(diff),
-                      _fmt(diff_value), _fmt(ln["avg_cost"])]
+                      _fmt(diff_value, _cur(self.con)), _fmt(ln["avg_cost"], _cur(self.con))]
             for j, v in enumerate(values):
                 item = QTableWidgetItem(v)
                 if j != 2 or approved:
@@ -310,7 +318,7 @@ class CountsWidget(QWidget):
         diff_value = round(diff * (ln["avg_cost"] or 0), 3)
         self.lines_table.blockSignals(True)
         self.lines_table.setItem(row, 3, QTableWidgetItem(str(diff)))
-        self.lines_table.setItem(row, 4, QTableWidgetItem(_fmt(diff_value)))
+        self.lines_table.setItem(row, 4, QTableWidgetItem(_fmt(diff_value, _cur(self.con))))
         self.lines_table.blockSignals(False)
         self._update_summary()
 
@@ -320,7 +328,7 @@ class CountsWidget(QWidget):
         total_value = sum(round((self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"]) * (ln["avg_cost"] or 0), 3)
                           for ln in self._lines)
         self.summary_label.setText(
-            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value)} {BASE_CURRENCY} "
+            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value, _cur(self.con))} {_cur(self.con)} "
             f"| عدد الأصناف: {len(self._lines)}")
 
     # ---------- الاعتماد ----------
@@ -368,7 +376,7 @@ class CountsWidget(QWidget):
             actual = self._actuals.get(ln["product_id"], ln["book_qty"])
             diff = round(actual - ln["book_qty"], 3)
             rows.append([ln["name"], str(ln["book_qty"]), str(actual), str(diff),
-                         _fmt(round(diff * (ln["avg_cost"] or 0), 3))])
+                         _fmt(round(diff * (ln["avg_cost"] or 0), 3), _cur(self.con))])
         totals = {"الحالة": count["status"], "النوع": count["kind"]}
         html_doc = table_html(f"تقرير جرد {count['number']}", headers, rows,
                               period=f"{count['start_date'] or ''} إلى {count['end_date'] or ''}",
