@@ -112,6 +112,7 @@ class POSPage(QWidget):
         # والتسمية الكاملة + الاختصار في التلميح (حتى لا يُقصّ النص بخط كبير).
         self._tb_btns = {}
         tb = QHBoxLayout()
+        tb.setSpacing(4)
         for short, full, slot, kind in [
             ("جديدة", "فاتورة جديدة — F8", self._new_invoice, "plus"),
             ("على الحساب", "بيع على الحساب — Ctrl+Q", self._on_account, "person"),

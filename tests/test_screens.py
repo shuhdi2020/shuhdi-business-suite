@@ -92,13 +92,20 @@ class ScreensSmokeTestCase(unittest.TestCase):
             self.assertIn(name, menus)
         for name in ("المعاملات المالية", "القوائم", "بنود العمل"):
             self.assertNotIn(name, menus)
-        # شريط الأدوات: زر واحد لكل صفحة — بلا تكرار
+        # القائمة الجانبية: عنصر واحد لكل صفحة من الصفحات الاثنتي عشرة — بلا تكرار
         from PySide6.QtWidgets import QToolBar
-        toolbars = win.findChildren(QToolBar)
-        self.assertEqual(len(toolbars), 1)
-        labels = [a.text() for a in toolbars[0].actions() if a.text()]
-        self.assertEqual(len(labels), 9)
-        self.assertEqual(len(labels), len(set(labels)), "أزرار شريط الأدوات مكررة")
+        self.assertEqual(len(win.findChildren(QToolBar)), 0)
+        nav = win._nav_list
+        labels = [nav.item(r).text() for r in range(nav.count())
+                  if win._nav_map[r] is not None]
+        self.assertEqual(labels, ["الرئيسية", "نقطة بيع", "المشتريات", "بطاقة صنف",
+                                  "بطاقة عميل", "الجرد", "الصندوق والمصروفات",
+                                  "التقارير", "الأصول", "الموظفون",
+                                  "المستخدمون والصلاحيات", "الإعدادات"])
+        headers = [nav.item(r).text() for r in range(nav.count())
+                   if win._nav_map[r] is None]
+        self.assertEqual(headers, ["الرئيسية", "البيع والشراء",
+                                   "المال والتقارير", "الإدارة"])
         # التنقل بين كل الصفحات دون استثناء
         for title in expected:
             win.show_page(title)

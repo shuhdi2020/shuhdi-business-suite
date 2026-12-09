@@ -457,11 +457,11 @@ def page_icon_button(label, kind, slot):
     b.setIcon(toolbar_icon(kind, color="white", size=32))
     b.setIconSize(QSize(26, 26))
     b.setText(label)
-    b.setMinimumSize(88, 62)
+    b.setMinimumSize(78, 62)
     b.setStyleSheet(
         f"QToolButton {{ background: {COLORS['royal']}; color: white; border: 1px solid {COLORS['royal_dark']}; "
-        "border-radius: 3px; font-weight: bold; font-size: 12px; min-width: 86px; "
-        f"min-height: 60px; padding: 3px 4px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
+        "border-radius: 3px; font-weight: bold; font-size: 12px; min-width: 76px; "
+        f"min-height: 60px; padding: 3px 1px; }} QToolButton:hover {{ background: {COLORS['royal_light']}; }} "
         f"QToolButton:pressed {{ background: {COLORS['royal_dark']}; }} "
         "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
     b.clicked.connect(slot)

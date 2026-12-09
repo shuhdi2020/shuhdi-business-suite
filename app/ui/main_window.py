@@ -3,10 +3,11 @@
 - شريط قوائم علوي: حركة الفواتير | عملاء | المصروفات | الأصول | الموظفين |
   التقارير | الصلاحيات | الحاسبة | حول | خدمات الصيانة | خروج
   (بلا قوائم مكررة وبلا قائمة «بنود العمل» الميتة).
-- شريط أدوات بزر واحد لكل صفحة (بلا أزرار مكررة لنفس الصفحة).
-- بلا شريط جانبي: نوافذ بعرض كامل + شريط عنوان كحلي
-  باسم النافذة الحالية + صفحات مكدسة يُنتقل بينها من القوائم والأيقونات
-  عبر فهرس الصفحة (لا QListWidget مخفية).
+- قائمة جانبية كحلية (يمين النافذة): شعار «التاجر» + عنصر واحد لكل صفحة
+  بأيقونة موحدة وتسمية واضحة وخط بارز، مع تمييز القسم النشط؛
+  التنقل عبر فهرس الصفحة.
+- نوافذ بعرض كامل + شريط عنوان كحلي باسم النافذة الحالية + صفحات مكدسة
+  يُنتقل بينها من القائمة الجانبية أو القوائم أو الاختصارات.
 
 قاعدة صارمة (درس خطأ v1.0.0 في الإصدار السابق): كل وحدات الصفحات مستوردة هنا
 استيراداً ثابتاً بأسمائها، وتُبنى الصفحات مباشرة من أصنافها — لا يوجد
@@ -18,11 +19,11 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-                               QStackedWidget, QStatusBar, QMenuBar, QToolBar,
+                               QStackedWidget, QStatusBar, QMenuBar,
                                QDialog, QLabel, QPushButton, QMessageBox, QFrame,
-                               QLineEdit, QGridLayout)
+                               QLineEdit, QGridLayout, QListWidget, QListWidgetItem)
 from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QColor, QFont
 from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label, APP_NAME_AR
 from ..database import get_setting
 from .theme import has_perm, load_permissions, toolbar_icon, developer_credit
@@ -152,6 +153,29 @@ PAGES = [
 ]
 
 
+# مجموعات القائمة الجانبية: (عنوان المجموعة، [(التسمية، عنوان الصفحة، نوع الأيقونة)])
+_NAV_GROUPS = [
+    ("الرئيسية", [("الرئيسية", "الشاشة الرئيسية", "chart")]),
+    ("البيع والشراء", [
+        ("نقطة بيع", "نقطة بيع", "receipt"),
+        ("المشتريات", "المشتريات", "cart"),
+        ("بطاقة صنف", "بطاقة صنف", "cube"),
+        ("بطاقة عميل", "بطاقة عميل", "person"),
+        ("الجرد", "الجرد", "check"),
+    ]),
+    ("المال والتقارير", [
+        ("الصندوق والمصروفات", "الصندوق والمصروفات", "banknote"),
+        ("التقارير", "التقارير", "document"),
+        ("الأصول", "الأصول", "building"),
+    ]),
+    ("الإدارة", [
+        ("الموظفون", "الموظفون", "employee"),
+        ("المستخدمون والصلاحيات", "المستخدمون والصلاحيات", "idcard"),
+        ("الإعدادات", "الإعدادات", "gear"),
+    ]),
+]
+
+
 class MainWindow(QMainWindow):
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
@@ -162,25 +186,28 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
 
         self._build_menu()
-        self._build_toolbar()
 
         central = QWidget()
         self.setCentralWidget(central)
-        outer = QVBoxLayout(central)
+        outer = QHBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        # شريط عنوان كحلي باسم النافذة الحالية (كما في نوافذ الفيديو) — بلا شريط جانبي
+
+        # عمود المحتوى: شريط عنوان كحلي باسم النافذة الحالية + الصفحات المكدسة
+        content = QWidget()
+        col = QVBoxLayout(content)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
         self.title_bar = QLabel("")
         self.title_bar.setStyleSheet(
             f"background: {COLORS['navy']}; color: white; font-size: 16px; "
             "font-weight: bold; padding: 6px 12px;")
-        outer.addWidget(self.title_bar)
+        col.addWidget(self.title_bar)
 
         self.stack = QStackedWidget()
-        outer.addWidget(self.stack, 1)
+        col.addWidget(self.stack, 1)
 
         # بناء كل الصفحات مباشرة من أصنافها المستوردة ثابتاً — لا تحميل ديناميكي
-        # التنقل بفهرس الصفحة في _order (لا QListWidget مخفية).
         self.pages = {}  # title -> widget
         self._order = []
         for title, perm, cls in PAGES:
@@ -190,6 +217,12 @@ class MainWindow(QMainWindow):
             self.pages[title] = page
             self._order.append(title)
             self.stack.addWidget(page)
+
+        # القائمة الجانبية (يمين النافذة في RTL) — تُبنى من الصفحات المتاحة فقط
+        self._build_sidebar()
+        outer.addWidget(self._sidebar)
+        outer.addWidget(content, 1)
+
         if self._order:
             self._show_index(0)
 
@@ -306,32 +339,90 @@ class MainWindow(QMainWindow):
             _log_error("integrity", exc)
             QMessageBox.critical(self, "خطأ", f"تعذّر الفحص: {exc}")
 
-    # ---------- شريط الأيقونات (دلفي) ----------
-    def _build_toolbar(self):
-        tb = QToolBar("الأدوات الرئيسية", self)
-        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        tb.setIconSize(QSize(36, 36))
-        tb.setMovable(False)
-        self.addToolBar(tb)
-        # زر واحد لكل صفحة — بلا تكرار (مبيعات/نقطة بيع، المصروفات/المصاريف،
-        # الاستيراد/المشتريات كانت تفتح الصفحة نفسها).
-        items = [
-            ("الرئيسية", "الشاشة الرئيسية", "chart"),
-            ("بطاقة صنف", "بطاقة صنف", "cube"),
-            ("مشتريات  F1", "المشتريات", "cart"),
-            ("نقطة بيع", "نقطة بيع", "receipt"),
-            ("بطاقة عميل", "بطاقة عميل", "person"),
-            ("الصندوق والمصروفات", "الصندوق والمصروفات", "banknote"),
-            ("الأصول", "الأصول", "building"),
-            ("بطاقة موظف", "الموظفون", "employee"),
-            ("التقارير", "التقارير", "document"),
-        ]
-        for i, (label, title, kind) in enumerate(items):
-            if i in (1, 5):
-                tb.addSeparator()
-            act = QAction(toolbar_icon(kind, size=40), label, self)
-            act.triggered.connect(lambda _c, t=title: self.show_page(t))
-            tb.addAction(act)
+    # ---------- القائمة الجانبية (هوية «التاجر» الفاخرة) ----------
+    def _build_sidebar(self):
+        """قائمة جانبية كحلية: شعار + عناصر تنقل موحدة (أيقونة + تسمية بخط بارز)
+        في مجموعات هرمية، مع تمييز القسم النشط. تُبنى من الصفحات المتاحة فقط
+        (تحترم الصلاحيات: الصفحة غير المتاحة لا تظهر أصلاً)."""
+        frame = QFrame()
+        frame.setFixedWidth(210)
+        frame.setStyleSheet(f"background: {COLORS['navy']};")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        brand = QLabel(APP_NAME_AR)
+        brand.setAlignment(Qt.AlignCenter)
+        brand.setStyleSheet("font-size: 26px; font-weight: bold; color: white; "
+                            "background: transparent; padding: 12px 0px 2px 0px;")
+        lay.addWidget(brand)
+        sub = QLabel("نظام التجارة والمحاسبة")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setStyleSheet(f"font-size: 12px; color: {COLORS['gold']}; "
+                          "background: transparent; padding: 0px 0px 14px 0px;")
+        lay.addWidget(sub)
+        div = QFrame()
+        div.setFrameShape(QFrame.HLine)
+        div.setStyleSheet(f"background: {COLORS['gold']}; max-height: 1px; margin: 0px 16px;")
+        lay.addWidget(div)
+
+        nav = QListWidget()
+        nav.setIconSize(QSize(24, 24))
+        nav.setStyleSheet(f"""
+            QListWidget {{ background: transparent; border: none; outline: none; }}
+            QListWidget::item {{ color: white; background: transparent; border: none;
+                border-left: 4px solid transparent; padding: 9px 12px;
+                font-size: 15px; font-weight: bold; }}
+            QListWidget::item:hover {{ background: {COLORS['navy_light']}; }}
+            QListWidget::item:selected {{ background: {COLORS['royal']};
+                border-left: 4px solid {COLORS['gold']}; color: white; }}
+        """)
+        self._nav_map = []          # صف القائمة -> فهرس الصفحة في _order (None للعنوان)
+        self._nav_row_for_page = {}  # فهرس الصفحة -> صف القائمة
+        for header, items in _NAV_GROUPS:
+            visible = [(label, title, kind) for label, title, kind in items
+                       if title in self.pages]
+            if not visible:
+                continue
+            hdr = QListWidgetItem(header)
+            hdr.setFlags(Qt.ItemIsEnabled)  # عنوان مجموعة: ظاهر غير قابل للاختيار
+            hf = QFont()
+            hf.setBold(True)
+            hf.setPixelSize(12)
+            hdr.setFont(hf)
+            hdr.setForeground(QColor(COLORS['gold']))
+            hdr.setBackground(QColor(COLORS['royal_dark']))
+            nav.addItem(hdr)
+            self._nav_map.append(None)
+            for label, title, kind in visible:
+                nav.addItem(QListWidgetItem(toolbar_icon(kind, size=32), label))
+                self._nav_map.append(self._order.index(title))
+                self._nav_row_for_page[self._order.index(title)] = nav.count() - 1
+        nav.currentRowChanged.connect(self._on_nav_row)
+        lay.addWidget(nav, 1)
+        self._nav_list = nav
+
+        foot = QLabel(f"{self.user.get('full_name') or self.user.get('username')} — "
+                      f"{self.user.get('role')}")
+        foot.setAlignment(Qt.AlignCenter)
+        foot.setStyleSheet("font-size: 12px; color: #A9B4C4; "
+                           "background: transparent; padding: 12px 8px;")
+        lay.addWidget(foot)
+        self._sidebar = frame
+
+    def _on_nav_row(self, row):
+        """نقرة في القائمة الجانبية: انتقل للصفحة؛ تجاهل عناوين المجموعات."""
+        if row < 0 or row >= len(self._nav_map):
+            return
+        page_idx = self._nav_map[row]
+        if page_idx is None:
+            self._nav_list.blockSignals(True)
+            self._nav_list.setCurrentRow(
+                self._nav_row_for_page.get(self.stack.currentIndex(), 0))
+            self._nav_list.blockSignals(False)
+            return
+        if page_idx != self.stack.currentIndex():
+            self._show_index(page_idx)
 
     # ---------- التنقل ----------
     def show_page(self, title):
@@ -344,6 +435,10 @@ class MainWindow(QMainWindow):
             return
         self.stack.setCurrentIndex(row)
         self.title_bar.setText(self._order[row])
+        if hasattr(self, "_nav_list") and row in self._nav_row_for_page:
+            self._nav_list.blockSignals(True)
+            self._nav_list.setCurrentRow(self._nav_row_for_page[row])
+            self._nav_list.blockSignals(False)
         page = self.pages[self._order[row]]
         if hasattr(page, "refresh"):
             try:
