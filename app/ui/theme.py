@@ -560,8 +560,10 @@ def brand_band():
     v.setSpacing(2)
     brand = QLabel("التاجر")
     brand.setAlignment(Qt.AlignCenter)
-    brand.setStyleSheet("font-size: 34px; font-weight: bold; color: white; "
-                        "background: transparent;")
+    # اسم المنظومة هو النجم: خط فني عريض أكبر من اسم المطور بوضوح،
+    # أبيض ناصع — جماله لا يقل عن جمال اسم المطور ولا يطغى عليه المطور.
+    brand.setStyleSheet(f"font-family: {ART_FONT}; font-size: 40px; font-weight: bold; "
+                        "color: white; background: transparent;")
     _artistic(brand, spacing=108)
     v.addWidget(brand)
     tag = QLabel("نظام التجارة والمحاسبة")

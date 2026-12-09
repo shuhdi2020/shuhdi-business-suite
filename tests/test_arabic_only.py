@@ -308,6 +308,13 @@ class ArabicOnlyTestCase(unittest.TestCase):
             self.assertEqual(page.title(), "")  # بلا عنوان مدمج فوق الشريط الكحلي
             texts = [lab.text() for lab in page.findChildren(QLabel)]
             self.assertIn("التاجر", texts)  # شريط العلامة في كل صفحة
+            # اسم المنظومة هو النجم: أكبر وأوضح من اسم المطور بلا منازع
+            brand = next(lab for lab in page.findChildren(QLabel)
+                         if lab.text() == "التاجر")
+            self.assertIn("font-size: 40px", brand.styleSheet())
+            dev = next(lab for lab in page.findChildren(QLabel)
+                       if "شُهدي حيدر" in lab.text())
+            self.assertIn("font-size: 15px", dev.styleSheet())
             self.assertTrue(any("شُهدي حيدر" in t for t in texts),
                             f"لا اسم مطور في صفحة المعالج {page_id}")
             self.assertTrue(any("0928251520" in t for t in texts),
