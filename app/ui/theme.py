@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """السمة الموحدة والصلاحيات والتنسيقات المشتركة."""
 import json
+from PySide6.QtCore import QEvent, QObject, Qt
 from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals, currency_short
 
 
@@ -545,6 +546,29 @@ def chain_enter(fields, final=None):
             _EnterFilter(w, action)
         elif hasattr(w, "returnPressed"):
             w.returnPressed.connect(action)
+        elif hasattr(w, "isEditable") and not w.isEditable():
+            # قائمة غير قابلة للكتابة (مثل عملة المعالج): Enter فيها لا
+            # إشارة له، فمرشح يلتقطه وينفذ الإجراء — لكن إن كانت القائمة
+            # المنبثقة مفتوحة يُترك Enter ليختار العنصر المظلل كالمعتاد.
+            _ComboEnterFilter(w, action)
+
+
+class _ComboEnterFilter(QObject):
+    """Enter على قائمة مغلقة ينفذ الإجراء (التالي/الحفظ) بدل فتح القائمة."""
+
+    def __init__(self, combo, action):
+        super().__init__(combo)
+        self._combo = combo
+        self._action = action
+        combo.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.KeyPress
+                and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and not self._combo.view().isVisible()):
+            self._action()
+            return True
+        return False
 
 
 def brand_band():

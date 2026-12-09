@@ -540,5 +540,105 @@ class ScreensSmokeTestCase(unittest.TestCase):
         win.close()
 
 
+class WizardLayoutTestCase(unittest.TestCase):
+    """انحدار v1.0.6 — صفحة حساب المدير في المعالج تداخلت حقولها على
+    لابتوب شُهدي (v1.0.5) وEnter لم يكن يمشي بين الخانات:
+    - لا عنصران مرئيان شقيقان يتداخلان في أي صفحة من صفحات المعالج
+      الثلاث، حتى بخط 14pt ونافذة صغيرة 640×500 (حيث يجب أن يتمدد
+      المحتوى للأسفل لا أن يتداخل).
+    - Enter ضغطة حقيقية: يمشي خانة خانة، وآخر خانة تنفذ (التالي/إنهاء)."""
+
+    def setUp(self):
+        self.con = init_db(":memory:")
+        self.app = QApplication.instance() or QApplication(sys.argv)
+
+    def tearDown(self):
+        self.con.close()
+
+    @staticmethod
+    def _overlaps(page):
+        from PySide6.QtWidgets import QWidget
+        from PySide6.QtCore import QRect
+        seen = []
+        for w in page.findChildren(QWidget):
+            if not w.isVisible() or w.width() == 0 or w.height() == 0:
+                continue
+            r = w.geometry()
+            seen.append((w, QRect(w.mapToGlobal(r.topLeft()), r.size())))
+        bad = []
+        for i, (w1, g1) in enumerate(seen):
+            for w2, g2 in seen[i + 1:]:
+                if w1.parentWidget() is not w2.parentWidget():
+                    continue
+                inter = g1.intersected(g2)
+                if inter.width() > 2 and inter.height() > 2 and inter.width() * inter.height() > 16:
+                    bad.append(f"{type(w1).__name__} x {type(w2).__name__} {inter.width()}x{inter.height()}")
+        return bad
+
+    def test_wizard_pages_have_no_overlapping_widgets(self):
+        from PySide6.QtGui import QFont
+        from app.ui.setup_wizard import SetupWizard
+        for font_pt, size in [(12, (760, 660)), (14, (760, 660)), (14, (640, 500))]:
+            wiz = SetupWizard(self.con)
+            wiz.setFont(QFont("Segoe UI", font_pt))
+            wiz.resize(*size)
+            wiz.show()
+            self.app.processEvents()
+            for pid in wiz.pageIds():
+                wiz.setCurrentId(pid)
+                self.app.processEvents()
+                with self.subTest(font=font_pt, size=size, page=pid):
+                    self.assertEqual(self._overlaps(wiz.page(pid)), [])
+            wiz.close()
+
+    def test_wizard_enter_walks_fields_and_finishes(self):
+        from PySide6.QtWidgets import QDialog
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        import app.ui.setup_wizard as wiz_mod
+        # الحوارات المنبثقة تحجب التنفيذ حتى في offscreen — تُستبدل بنسخ
+        # صامتة تسجل الاستدعاء، حتى لا يعلّق الاختبار إن فشل التحقق.
+        warned = []
+        wiz_mod.msg_warn = lambda *a, **k: warned.append(a)
+        wiz_mod.msg_error = lambda *a, **k: warned.append(a)
+        from app.ui.setup_wizard import SetupWizard
+        wiz = SetupWizard(self.con)
+        wiz.resize(760, 660)
+        wiz.show()
+        self.app.processEvents()
+        # صفحة المحل: Enter يمشي للعملة ثم ينتقل للصفحة التالية
+        wiz.store_name.setFocus()
+        QTest.keyClick(wiz.store_name, Qt.Key_Return)
+        self.assertTrue(wiz.currency.hasFocus(), "Enter في اسم المحل ينقل للعملة")
+        self.assertEqual(wiz.currentId(), 0, "Enter في خانة وسطى لا ينتقل للصفحة التالية")
+        QTest.keyClick(wiz.currency, Qt.Key_Return)
+        self.assertEqual(wiz.currentId(), 1, "Enter على العملة ينتقل لصفحة الطابعات")
+        # صفحة الطابعات: Enter يمشي خانة خانة ثم ينتقل لصفحة المدير
+        wiz.thermal.setFocus()
+        QTest.keyClick(wiz.thermal, Qt.Key_Return)
+        self.assertTrue(wiz.a4.hasFocus())
+        QTest.keyClick(wiz.a4, Qt.Key_Return)
+        self.assertTrue(wiz.footer.hasFocus())
+        QTest.keyClick(wiz.footer, Qt.Key_Return)
+        self.assertEqual(wiz.currentId(), 2, "Enter على التذييل ينتقل لصفحة حساب المدير")
+        # صفحة المدير: Enter يمشي للخانة الأخيرة ثم ينهي الإعداد وينشئ المدير
+        wiz.admin_username.setText("shuhdi")
+        wiz.admin_password.setText("123456")
+        wiz.admin_password2.setText("123456")
+        wiz.admin_name.setFocus()
+        QTest.keyClick(wiz.admin_name, Qt.Key_Return)
+        self.assertTrue(wiz.admin_username.hasFocus())
+        QTest.keyClick(wiz.admin_username, Qt.Key_Return)
+        self.assertTrue(wiz.admin_password.hasFocus())
+        QTest.keyClick(wiz.admin_password, Qt.Key_Return)
+        self.assertTrue(wiz.admin_password2.hasFocus())
+        QTest.keyClick(wiz.admin_password2, Qt.Key_Return)
+        self.assertEqual(warned, [], "لا تحذير أثناء الإنهاء ببيانات صحيحة")
+        self.assertEqual(wiz.result(), QDialog.Accepted, "Enter على تأكيد كلمة المرور ينهي الإعداد")
+        row = self.con.execute("SELECT username FROM users WHERE username='shuhdi'").fetchone()
+        self.assertIsNotNone(row, "حساب المدير أُنشئ عند الإنهاء بـ Enter")
+        wiz.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
