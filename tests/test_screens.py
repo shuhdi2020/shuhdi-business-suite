@@ -6,7 +6,8 @@
 
 يفحص:
 1. استيراد كل وحدات الصفحات استيراداً ثابتاً (كما في main_window).
-2. بناء النافذة الرئيسية كاملة وكل صفحاتها الاثنتي عشرة دون أي صفحة بديلة.
+2. بناء النافذة الرئيسية كاملة وكل صفحاتها الإحدى عشرة دون أي صفحة بديلة،
+   ونقطة البيع نافذة مستقلة تملأ الشاشة وحدها.
 3. بناء كل صفحة على حدة واستدعاء refresh() دون استثناء.
 4. تدفق نقطة البيع الأساسي (إضافة صنف للسلة + الإجماليات) دون اعتماد البيع.
 5. بطاقة العميل: حفظ عميل بحقول دلفي كاملة (الهاتف يُحفظ بصفره الأول،
@@ -70,16 +71,20 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertNotIn("import importlib", src)
         self.assertNotIn("importlib.import_module", src)
 
-    # -- 2. النافذة الرئيسية: 12 صفحة حقيقية --
+    # -- 2. النافذة الرئيسية: 11 صفحة حقيقية + نقطة بيع نافذة مستقلة --
     def test_main_window_builds_all_pages(self):
         from app.ui.main_window import MainWindow
         win = MainWindow(self.con, dict(ADMIN))
         self.assertFalse(hasattr(win, "nav"), "القائمة الجانبية المخفية أُزيلت")
-        self.assertEqual(win.stack.count(), 12)
-        expected = ["الشاشة الرئيسية", "نقطة بيع", "المشتريات", "بطاقة صنف", "بطاقة عميل",
+        self.assertEqual(win.stack.count(), 11)
+        expected = ["الشاشة الرئيسية", "المشتريات", "بطاقة صنف", "بطاقة عميل",
                     "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
                     "المستخدمون والصلاحيات", "الإعدادات"]
         self.assertEqual(win._order, expected)
+        self.assertNotIn("نقطة بيع", win.pages, "نقطة البيع نافذة مستقلة لا صفحة")
+        # نقطة البيع في القائمة الجانبية عنصر نافذة (العلامة -1) باختصار Alt+2
+        self.assertIn(-1, win._nav_map)
+        self.assertEqual(win._page_shortcuts.get("نقطة بيع"), "Alt+2")
         for title in expected:
             page = win.pages[title]
             self.assertIsNotNone(page)
@@ -265,6 +270,112 @@ class ScreensSmokeTestCase(unittest.TestCase):
                                  f"زر الترحيل تحت الطية عند {w}x{h}: أسفله {bottom} من {page.height()}")
             self.assertTrue(btns[0].isVisibleTo(page))
         page.close()
+
+    # -- 4ز. نقطة البيع نافذة مستقلة: الشاشة كلها للبيع وخصائصه فقط —
+    # بلا قائمة جانبية وبلا شريط قوائم وبلا شريط حالة؛ والرجوع يعيد
+    # القائمة الرئيسية والسلة محفوظة (أمر شُهدي 2026-12-10: «مستقله
+    # معناها الجزء الأبيض ده من فوق لتحت شاشة البيع وخصائصها فقط»).
+    def test_pos_standalone_window(self):
+        from app.ui.main_window import MainWindow
+        from PySide6.QtWidgets import QListWidget, QMenuBar, QStatusBar
+        from PySide6.QtCore import QPoint
+        win = MainWindow(self.con, dict(ADMIN))
+        win.show()
+        win.open_pos_window()
+        pos_win = win._pos_window
+        self.assertIsNotNone(pos_win)
+        self.assertTrue(win.isHidden(), "النافذة الرئيسية يجب أن تُخفى خلف البيع")
+        self.assertTrue(pos_win.isVisible())
+        self.assertIs(pos_win.centralWidget(), pos_win.page)
+        self.assertIn("نقطة بيع", pos_win.windowTitle())
+        # بلا أي أثر للنافذة الرئيسية داخل نافذة البيع
+        self.assertEqual(pos_win.findChildren(QListWidget), [])
+        self.assertEqual(pos_win.findChildren(QMenuBar), [])
+        self.assertEqual(pos_win.findChildren(QStatusBar), [])
+        self.assertIn("رجوع", pos_win.page._exit_btn.text())
+        # عند 1366: زر الترحيل ظاهر والأعمدة التسعة كلها داخل الجدول
+        pos_win.showNormal()
+        pos_win.resize(1366, 768)
+        pos_win.show()
+        self.app.processEvents()
+        pos = pos_win.page
+        btns = [b for b in pos.totals_box.findChildren(QPushButton)
+                if "ترحيل" in b.text()]
+        self.assertEqual(len(btns), 1)
+        bottom = btns[0].mapTo(pos_win, QPoint(0, btns[0].height())).y()
+        self.assertLessEqual(bottom, pos_win.height())
+        last_right = (pos.lines_table.columnViewportPosition(8)
+                      + pos.lines_table.columnWidth(8))
+        self.assertLessEqual(last_right, pos.lines_table.viewport().width(),
+                             "العمود التاسع مقصوص في نافذة البيع المستقلة")
+        # السلة تبقى محفوظة عند الرجوع وإعادة الفتح
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        pos._add_to_cart(dict(row))
+        self.assertEqual(pos.total_big.text(), "150")
+        pos._exit_btn.click()
+        self.app.processEvents()
+        self.assertTrue(win.isVisible())
+        self.assertTrue(pos_win.isHidden())
+        win.open_pos_window()
+        self.app.processEvents()
+        self.assertEqual(pos.total_big.text(), "150")
+        # عنصر القائمة الجانبية «نقطة بيع» يفتح النافذة نفسها
+        pos._exit_btn.click()
+        self.app.processEvents()
+        win._nav_list.setCurrentRow(win._nav_map.index(-1))
+        self.app.processEvents()
+        self.assertTrue(pos_win.isVisible())
+        win.close()
+
+    # -- 4ح. نقطة الترجيع نافذة مستقلة مثل البيع — من البيع ومن القائمة.
+    def test_returns_standalone_window(self):
+        from app.ui.main_window import MainWindow
+        inv_id = s.create_sale(self.con, None, [(self.pid, 2, 150)], paid=300)
+        self.assertIsNotNone(inv_id)
+        win = MainWindow(self.con, dict(ADMIN))
+        win.show()
+        # من نافذة البيع: الترجيع يُخفي البيع ويعود إليه
+        win.open_pos_window()
+        pos_win = win._pos_window
+        pos = pos_win.page
+        self.app.processEvents()
+        ret_win = pos.open_return_window()
+        self.app.processEvents()
+        self.assertTrue(pos_win.isHidden())
+        self.assertTrue(ret_win.isVisible())
+        self.assertIn("ترجيع", ret_win.windowTitle())
+        page = ret_win.page
+        self.assertGreaterEqual(page._ret_inv.count(), 1)
+        self.assertEqual(page._ret_inv.itemText(0), "000001")
+        self.assertEqual(page._ret_prod.count(), 1)
+        self.assertEqual(page._ret_prod.itemText(0), "صابون سائل")
+        # اعتماد مرتجع حقيقي: قطعة واحدة تعود للمخزون وتُغلق النافذة للبيع
+        page._ret_qty.setValue(1)
+        page._ret_reason.setText("تجربة")
+        btns = [b for b in page.findChildren(QPushButton)
+                if "اعتماد المرتجع" in b.text()]
+        self.assertEqual(len(btns), 1)
+        btns[0].click()
+        self.app.processEvents()
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM returns").fetchone()[0], 1)
+        self.assertEqual(self.con.execute(
+            "SELECT qty FROM products WHERE id=?", (self.pid,)).fetchone()[0], 9)
+        self.assertTrue(pos_win.isVisible())
+        # ومن القائمة العلوية: الترجيع يعود للنافذة الرئيسية
+        pos._exit_btn.click()
+        self.app.processEvents()
+        win._open_returns()
+        self.app.processEvents()
+        ret2 = win._ret_window
+        self.assertTrue(win.isHidden())
+        self.assertTrue(ret2.isVisible())
+        backs = [b for b in ret2.page.findChildren(QPushButton) if b.text() == "رجوع"]
+        self.assertEqual(len(backs), 1)
+        backs[0].click()
+        self.app.processEvents()
+        self.assertTrue(win.isVisible())
+        self.assertTrue(ret2.isHidden())
+        win.close()
 
     # -- 4و. الكميات بلا «.0»: 5.0 ← «5» في جدول المخزون (أمر شُهدي 2026-12-09).
     def test_inventory_qty_shows_whole_numbers(self):
@@ -553,28 +664,33 @@ class ScreensSmokeTestCase(unittest.TestCase):
         from app.ui.main_window import MainWindow
         from PySide6.QtWidgets import QScrollArea
         win = MainWindow(self.con, dict(ADMIN))
-        win.resize(1024, 768)
-        win.show_page("نقطة بيع")
         win.show()
+        win.open_pos_window()
+        pos_win = win._pos_window
+        pos_win.showNormal()
+        pos_win.resize(1024, 768)
+        pos_win.show()
         self.app.processEvents()
-        pos = win.pages["نقطة بيع"]
+        pos = pos_win.page
         sa = pos.findChild(QScrollArea)
         self.assertIsNotNone(sa)
         self.assertFalse(sa.horizontalScrollBar().isVisible())
         self.assertEqual(sa.horizontalScrollBar().maximum(), 0)
         win.close()
 
-    # -- 15ب. نقطة البيع بعرض 1024: لا قصّ بعد العودة للصفحة وسلّتها ممتلئة --
+    # -- 15ب. نقطة البيع بعرض 1024: لا قصّ بعد إعادة فتحها وسلّتها ممتلئة --
     # (انحدار: نص «الإجمالي النهائي» يكبر مع المبلغ فيدفع عرض المحتوى
     # فوق 800 فيُقصّ زرّا «جديدة» و«طباعة» من اليسار عند العودة للصفحة)
-    def test_pos_no_clip_after_switch_back_with_cart(self):
+    def test_pos_no_clip_after_reopen_with_cart(self):
         from app.ui.main_window import MainWindow
         from PySide6.QtWidgets import QScrollArea
         win = MainWindow(self.con, dict(ADMIN))
-        win.resize(1024, 768)
-        win.show_page("نقطة بيع")
-        pos = win.pages["نقطة بيع"]
         win.show()
+        win.open_pos_window()
+        pos_win = win._pos_window
+        pos_win.showNormal()
+        pos_win.resize(1024, 768)
+        pos = pos_win.page
         self.app.processEvents()
         pid2 = s.create_product(self.con, "سكر", barcode="3001",
                                 purchase_price=4000, sale_price=500, qty=100,
@@ -583,9 +699,10 @@ class ScreensSmokeTestCase(unittest.TestCase):
         for _ in range(12):
             pos._add_to_cart(dict(row))
         self.app.processEvents()
-        win.show_page("الشاشة الرئيسية")
+        pos._exit_btn.click()  # رجوع للقائمة الرئيسية ثم فتح من جديد
         self.app.processEvents()
-        win.show_page("نقطة بيع")
+        self.assertTrue(win.isVisible())
+        win.open_pos_window()
         self.app.processEvents()
         sa = pos.findChild(QScrollArea)
         self.assertLessEqual(sa.widget().width(), sa.viewport().width())
@@ -695,20 +812,22 @@ class ScreensSmokeTestCase(unittest.TestCase):
         from PySide6.QtWidgets import QPushButton
         from app.ui.main_window import MainWindow
         win = MainWindow(self.con, dict(ADMIN))
-        win.resize(1024, 768)
-        win.show_page("نقطة بيع")
-        pos = win.pages["نقطة بيع"]
         win.show()
+        win.open_pos_window()
+        pos_win = win._pos_window
+        pos_win.showNormal()
+        pos_win.resize(1024, 768)
         self.app.processEvents()
+        pos = pos_win.page
         pid2 = s.create_product(self.con, "سكر", barcode="3001",
                                 purchase_price=4000, sale_price=500, qty=100,
                                 pack_qty=12, pack_price=5000)
         for _ in range(3):
             pos._load_quick_grid()
             self.app.processEvents()
-        win.show_page("الشاشة الرئيسية")
+        pos._exit_btn.click()  # رجوع ثم فتح من جديد
         self.app.processEvents()
-        win.show_page("نقطة بيع")
+        win.open_pos_window()
         self.app.processEvents()
         for name in ("صابون سائل", "سكر"):
             btns = [b for b in pos.findChildren(QPushButton)
@@ -1064,7 +1183,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         win.resize(1024, 768)
         win.show()
         self.app.processEvents()
-        titles = ["الشاشة الرئيسية", "نقطة بيع", "المشتريات", "بطاقة صنف", "بطاقة عميل",
+        titles = ["الشاشة الرئيسية", "المشتريات", "بطاقة صنف", "بطاقة عميل",
                   "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
                   "المستخدمون والصلاحيات", "الإعدادات"]
         for title in titles:
@@ -1092,6 +1211,16 @@ class ScreensSmokeTestCase(unittest.TestCase):
                 self.assertLessEqual(sa.widget().minimumSizeHint().width(),
                                      sa.viewport().width() - 5, title)
             self.assertLessEqual(page.minimumSizeHint().width(), win.stack.width(), title)
+        # نقطة البيع نافذة مستقلة: نفس فحص الملاءمة عند 1024
+        win.open_pos_window()
+        pos_win = win._pos_window
+        pos_win.showNormal()
+        pos_win.resize(1024, 768)
+        pos_win.show()
+        self.app.processEvents()
+        pos = pos_win.page
+        for sa in pos.findChildren(QScrollArea):
+            self.assertEqual(sa.horizontalScrollBar().maximum(), 0, "نقطة بيع")
         win.close()
 
     # -- 22. الاختصارات كلها شغالة فعلاً: ضغطة المفتاح نفسها تنفذ الفعل --

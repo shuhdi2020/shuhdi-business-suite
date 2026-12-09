@@ -327,8 +327,8 @@ class _CustomerCard(QWidget):
             win.show_page("الشاشة الرئيسية")
     def _go_pos(self):
         win = self.window()
-        if win is not None and hasattr(win, "show_page"):
-            win.show_page("نقطة بيع")
+        if win is not None and hasattr(win, "open_pos_window"):
+            win.open_pos_window()
     def _focus_search(self):
         self.search.setFocus()
         self.search.selectAll()

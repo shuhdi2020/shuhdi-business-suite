@@ -295,8 +295,8 @@ class DashboardPage(QWidget):
                 page._on_expense()
     def _go_pos(self):
         win = self.window()
-        if win is not None and hasattr(win, "show_page"):
-            win.show_page("نقطة بيع")
+        if win is not None and hasattr(win, "open_pos_window"):
+            win.open_pos_window()
     def _go_returns(self):
         win = self.window()
         if win is not None and hasattr(win, "_open_returns"):

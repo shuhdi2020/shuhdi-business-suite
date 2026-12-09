@@ -13,7 +13,7 @@
 import math
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
-                               QTextBrowser, QDialog, QGridLayout, QScrollArea,
+                               QTextBrowser, QDialog, QGridLayout, QScrollArea, QMainWindow,
                                QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -23,7 +23,7 @@ from ..services import create_sale, record_return
 from ..database import get_setting
 from .theme import (has_perm, fmt_money, fmt_amount, fmt_box_qty, align_numbers, page_icon_button,
                       fit_table, chain_enter, input_number, msg_error, msg_info,
-                      msg_warn, msg_confirm, arabic_button_box)
+                      msg_warn, msg_confirm, arabic_button_box, toolbar_icon)
 from .flowlayout import FlowLayout
 from .printing import invoice_html, print_html
 
@@ -97,6 +97,9 @@ class POSPage(QWidget):
         # 2026-12-09: «المدفوع إلا تكتبي أنت؟» + «تكون بطريقة ذكية جداً».
         self._paid_touched = False
         self._auto_paid = False
+        # الرجوع للقائمة الرئيسية: تضبطه نافذة البيع المستقلة (POSWindow)
+        # على إغلاقها؛ بلا نافذة يبقى الزر بلا أثر (اختبارات الصفحة منفردة).
+        self.on_exit = None
         self._build_ui()
         self._build_shortcuts()
         self.refresh()
@@ -108,7 +111,19 @@ class POSPage(QWidget):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(6, 8, 6, 8)
         lay.setSpacing(8)
-        title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
+        title_row = QHBoxLayout()
+        title = QLabel("نقطة بيع"); title.setObjectName("title")
+        title_row.addWidget(title)
+        title_row.addStretch()
+        # رجوع للقائمة الرئيسية — في أعلى الشاشة على الطرف: السلة تبقى
+        # محفوظة في نافذة البيع وتعود كما هي عند فتحها من جديد.
+        self._exit_btn = QPushButton(toolbar_icon("undo", color=COLORS["navy"]),
+                                     "رجوع للقائمة الرئيسية")
+        self._exit_btn.setObjectName("ghost")
+        self._exit_btn.setToolTip("العودة للقائمة الرئيسية — تبقى سلة البيع محفوظة")
+        self._exit_btn.clicked.connect(self._exit_pos)
+        title_row.addWidget(self._exit_btn)
+        lay.addLayout(title_row)
 
         # شريط أدوات نقطة البيع — أزرار تلتف لصف جديد عند ضيق النافذة
         # (FlowLayout) بدل قصّها أو إظهار شريط تمرير أفقي.
@@ -275,7 +290,7 @@ class POSPage(QWidget):
         actions.addWidget(b_post)
         b_ret = QPushButton("نقطة ترجيع (مرتجع)")
         b_ret.setObjectName("ghost")
-        b_ret.clicked.connect(self.open_return_dialog)
+        b_ret.clicked.connect(self.open_return_window)
         actions.addWidget(b_ret)
         totals.addLayout(actions)
         totals.addStretch()
@@ -319,6 +334,11 @@ class POSPage(QWidget):
         sc("Ctrl+R", self.refresh)
 
     # ---------- عام ----------
+    def _exit_pos(self):
+        """رجوع للقائمة الرئيسية — السلة تبقى محفوظة في نافذة البيع."""
+        if callable(getattr(self, "on_exit", None)):
+            self.on_exit()
+
     def set_user(self, user):
         self.user = user
 
@@ -721,48 +741,219 @@ class POSPage(QWidget):
         self._print_invoice(self.last_invoice_id, number["number"] if number else "")
 
     # ---------- المرتجعات (نقطة ترجيع) ----------
-    def open_return_dialog(self):
-        dlg = QDialog(self)
-        dlg.setWindowTitle("نقطة ترجيع — مرتجع بيع")
-        dlg.setLayoutDirection(Qt.RightToLeft)
-        lay = QVBoxLayout(dlg)
+    def open_return_window(self):
+        """نقطة ترجيع نافذة مستقلة: تُخفي نافذة البيع وتعود إليها عند الإغلاق.
+        نافذة واحدة تُعاد استخدامها فتحافظ على آخر اختيار؛ وقائمة الفواتير
+        تُحدَّث عند كل فتح."""
+        win = self.window()
+        ret = getattr(win, "_ret_window", None) if win is not self else None
+        if ret is None:
+            ret = ReturnWindow(self.con, self.user,
+                               return_to=win if win is not self else None,
+                               on_done=self.refresh)
+            if win is not self:
+                win._ret_window = ret
+        ret.show_standalone()
+        return ret
+
+
+class ReturnPage(QWidget):
+    """نموذج المرتجع — محتوى نافذة نقطة ترجيع المستقلة (بطاقة وسط الشاشة)."""
+
+    def __init__(self, con, user=None, on_exit=None, on_done=None, parent=None):
+        super().__init__(parent)
+        self.con, self.user = con, user
+        self.on_exit, self.on_done = on_exit, on_done
+        self._build_ui()
+        self.refresh()
+
+    def _cur(self):
+        try:
+            return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
+        except Exception:
+            return BASE_CURRENCY
+
+    def _build_ui(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 24, 24, 24)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        card = QFrame()
+        card.setMaximumWidth(640)
+        card.setMinimumWidth(420)
+        card.setStyleSheet(
+            f"QFrame {{ background: white; border: 1px solid {COLORS['royal']}; border-radius: 6px; }}")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+        title = QLabel("نقطة ترجيع"); title.setObjectName("title")
+        lay.addWidget(title)
         form = QFormLayout()
+        form.setSpacing(10)
         self._ret_inv = QComboBox()
-        for r in self.con.execute("SELECT id, number FROM sales_invoices ORDER BY id DESC LIMIT 50").fetchall():
-            self._ret_inv.addItem(r["number"], r["id"])
         self._ret_prod = QComboBox()
         self._ret_qty = QDoubleSpinBox(); self._ret_qty.setRange(0.001, 10**9); self._ret_qty.setDecimals(3)
+        self._ret_qty.setValue(1)  # الافتراضي قطعة واحدة — الغالب في المرتجع
         self._ret_reason = QLineEdit()
         form.addRow("فاتورة البيع:", self._ret_inv)
         form.addRow("الصنف:", self._ret_prod)
         form.addRow("الكمية:", self._ret_qty)
         form.addRow("السبب:", self._ret_reason)
         lay.addLayout(form)
+        btns = QHBoxLayout()
         btn = QPushButton("اعتماد المرتجع"); btn.setObjectName("gold")
-        def _do():
-            try:
-                pid = self._ret_prod.currentData()
-                if not pid:
-                    msg_warn(dlg, "تنبيه", "اختر الصنف.")
-                    return
-                _rid, number, amount = record_return(
-                    self.con, "sale", self._ret_inv.currentData(), pid, self._ret_qty.value(),
-                    reason=self._ret_reason.text(), user_id=(self.user or {}).get("id"))
-            except Exception as e:
-                msg_error(dlg, "خطأ", str(e))
+        btn.clicked.connect(self._do_return)
+        btns.addWidget(btn)
+        back = QPushButton(toolbar_icon("undo", color=COLORS["navy"]), "رجوع")
+        back.setObjectName("ghost")
+        back.clicked.connect(self._exit)
+        btns.addWidget(back)
+        lay.addLayout(btns)
+        row.addWidget(card)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+        self._ret_inv.currentIndexChanged.connect(self._load_products)
+
+    def _exit(self):
+        if callable(getattr(self, "on_exit", None)):
+            self.on_exit()
+
+    def refresh(self):
+        """تحديث قائمة فواتير البيع (آخر 50) — عند كل فتح للنافذة."""
+        if self.con is None:
+            return
+        current = self._ret_inv.currentData()
+        self._ret_inv.blockSignals(True)
+        self._ret_inv.clear()
+        for r in self.con.execute(
+                "SELECT id, number FROM sales_invoices ORDER BY id DESC LIMIT 50").fetchall():
+            self._ret_inv.addItem(r["number"], r["id"])
+        if current is not None:
+            idx = self._ret_inv.findData(current)
+            if idx >= 0:
+                self._ret_inv.setCurrentIndex(idx)
+        self._ret_inv.blockSignals(False)
+        self._load_products()
+
+    def _load_products(self):
+        self._ret_prod.clear()
+        inv = self._ret_inv.currentData()
+        if inv is None:
+            return
+        for r in self.con.execute(
+                "SELECT product_id, name FROM sales_lines WHERE invoice_id=?", (inv,)).fetchall():
+            self._ret_prod.addItem(r["name"], r["product_id"])
+
+    def _do_return(self):
+        try:
+            pid = self._ret_prod.currentData()
+            if not pid:
+                msg_warn(self, "تنبيه", "اختر الصنف.")
                 return
-            msg_info(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {fmt_money(amount, self._cur())}.")
-            dlg.accept()
-            self.refresh()
-        btn.clicked.connect(_do)
-        lay.addWidget(btn)
-        def _load_products():
-            self._ret_prod.clear()
-            inv = self._ret_inv.currentData()
-            if inv is None:
-                return
-            for r in self.con.execute("SELECT product_id, name FROM sales_lines WHERE invoice_id=?", (inv,)).fetchall():
-                self._ret_prod.addItem(r["name"], r["product_id"])
-        self._ret_inv.currentIndexChanged.connect(_load_products)
-        _load_products()
-        dlg.exec()
+            _rid, number, amount = record_return(
+                self.con, "sale", self._ret_inv.currentData(), pid, self._ret_qty.value(),
+                reason=self._ret_reason.text(), user_id=(self.user or {}).get("id"))
+        except Exception as e:
+            msg_error(self, "خطأ", str(e))
+            return
+        msg_info(self, "تم", f"تم تسجيل المرتجع {number} بقيمة {fmt_money(amount, self._cur())}.")
+        if callable(getattr(self, "on_done", None)):
+            self.on_done()
+        self._exit()
+
+
+class ReturnWindow(QMainWindow):
+    """نافذة نقطة ترجيع المستقلة — من أعلى الشاشة لأسفلها، بلا قوائم
+    جانبية وبلا شريط قوائم وبلا شريط حالة؛ والرجوع يعيد النافذة السابقة."""
+
+    def __init__(self, con, user=None, return_to=None, on_done=None, parent=None):
+        super().__init__(parent)
+        self._return_to = return_to
+        self._app_exiting = False
+        self.setWindowTitle("نقطة ترجيع — التاجر")
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.resize(1280, 800)
+        self._page = ReturnPage(con, user, on_exit=self.close, on_done=on_done)
+        self.setCentralWidget(self._page)
+
+    @property
+    def page(self):
+        return self._page
+
+    def show_standalone(self):
+        """إظهار النافذة مملوءة الشاشة مع إخفاء النافذة السابقة مؤقتاً."""
+        if self._return_to is not None:
+            self._return_to.hide()
+        self._page.refresh()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        if self._app_exiting:
+            event.accept()
+            return
+        # إغلاق عادي (زر رجوع أو ×): إخفاء وإعادة النافذة السابقة — لا إتلاف.
+        event.ignore()
+        self.hide()
+        if self._return_to is not None:
+            self._return_to.show()
+            self._return_to.raise_()
+            self._return_to.activateWindow()
+
+    def force_close(self):
+        """إغلاق حقيقي عند خروج التطبيق كاملاً."""
+        self._app_exiting = True
+        self.close()
+
+
+class POSWindow(QMainWindow):
+    """نافذة نقطة بيع المستقلة — الشاشة كلها للبيع وخصائصه فقط، من أعلى
+    الشاشة لأسفلها: بلا قائمة جانبية وبلا شريط قوائم وبلا شريط حالة.
+    السلة تبقى محفوظة فيها عند الرجوع للقائمة الرئيسية وفتحها من جديد."""
+
+    def __init__(self, con, user=None, return_to=None, parent=None):
+        super().__init__(parent)
+        self._return_to = return_to
+        self._app_exiting = False
+        self._ret_window = None
+        self.setWindowTitle("نقطة بيع — التاجر")
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.resize(1280, 800)
+        self._page = POSPage(con, user)
+        self._page.on_exit = self.close
+        self.setCentralWidget(self._page)
+
+    @property
+    def page(self):
+        return self._page
+
+    def show_standalone(self):
+        """إظهار نافذة البيع مملوءة الشاشة مع إخفاء النافذة الرئيسية مؤقتاً."""
+        if self._return_to is not None:
+            self._return_to.hide()
+        self._page.refresh()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        if self._app_exiting:
+            if self._ret_window is not None:
+                self._ret_window.force_close()
+            event.accept()
+            return
+        # إغلاق عادي (زر رجوع أو ×): إخفاء وإعادة النافذة الرئيسية — لا إتلاف.
+        event.ignore()
+        self.hide()
+        if self._return_to is not None:
+            self._return_to.show()
+            self._return_to.raise_()
+            self._return_to.activateWindow()
+
+    def force_close(self):
+        """إغلاق حقيقي عند خروج التطبيق كاملاً."""
+        self._app_exiting = True
+        self.close()

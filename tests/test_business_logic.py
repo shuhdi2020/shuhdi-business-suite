@@ -591,6 +591,19 @@ class CashboxTestCase(unittest.TestCase):
         self.assertEqual(d["after_debts"], d["own_now"])
         self.assertNotIn("banks", d)  # بلا بنوك
 
+    def test_sale_dates_use_local_time_not_utc(self):
+        """انحدار: مبيعات بعد منتصف الليل محلياً كانت تُسجَّل بتاريخ أمس
+        لأن SQLite يعطي date('now') بتوقيت UTC — فتختفي من تقارير «اليوم»
+        (الصندوق والتصفية) حتى 02:00 صباحاً بتوقيت الخرطوم."""
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        inv_date = self.con.execute("SELECT date FROM sales_invoices").fetchone()[0]
+        self.assertEqual(inv_date, today)
+        mv_date = self.con.execute("SELECT date FROM cash_movements").fetchone()[0]
+        self.assertTrue(mv_date.startswith(today))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

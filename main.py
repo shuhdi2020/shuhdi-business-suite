@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """نقطة الدخول: init_db()، معالج الإعداد إن لم يكتمل، تسجيل الدخول، ثم النافذة الرئيسية. RTL كامل، بدون إنترنت.
 
-وضع إضافي: --smoke-test — يبني النافذة الرئيسية وكل صفحاتها الاثنتي عشرة
-دون معالج إعداد أو تسجيل دخول أو لمس قاعدة البيانات الحقيقية، لاختبار
+وضع إضافي: --smoke-test — يبني النافذة الرئيسية وكل صفحاتها الإحدى عشرة
+ونافذة البيع المستقلة دون معالج إعداد أو تسجيل دخول أو لمس قاعدة البيانات الحقيقية، لاختبار
 الـ EXE المبني نفسه على جهاز البناء (يفشل إن غابت أي صفحة من الـ EXE)."""
 import sys
 from PySide6.QtWidgets import QApplication, QDialog
@@ -19,7 +19,7 @@ from app.ui.main_window import MainWindow
 def _smoke_test():
     """اختبار دخان للـ EXE المبني: يبني كل الصفحات ويتحقق منها دون أي واجهة
     تفاعلية. يُشغَّل: Tajer.exe --smoke-test (مع QT_QPA_PLATFORM=offscreen).
-    يعيد 0 ويطبع «SMOKE OK: 12 pages» عند النجاح، أو 1 عند أي فشل.
+    يعيد 0 ويطبع «SMOKE OK: 11 pages» عند النجاح، أو 1 عند أي فشل.
     لا يلمس قاعدة البيانات الحقيقية (ذاكرة فقط) ولا الشبكة، ولا يعرض أي حوار.
     يكتب السجل أيضاً في ملف مؤقت %TEMP%/Tajer-smoke-test.log لأن
     الـ EXE بلا نافذة طرفية (console=False) فلا يظهر stdout."""
@@ -79,11 +79,11 @@ def _smoke_test():
                      "role": "admin", "permissions": ["*"]}
 
             win = _MainWindow(con, admin)
-            if win.stack.count() != 12:
+            if win.stack.count() != 11:
                 raise RuntimeError(
-                    f"عدد الصفحات stack={win.stack.count()} وليس 12")
-            if len(win._order) != 12:
-                raise RuntimeError(f"ترتيب الصفحات {len(win._order)} وليس 12 صفحة")
+                    f"عدد الصفحات stack={win.stack.count()} وليس 11")
+            if len(win._order) != 11:
+                raise RuntimeError(f"ترتيب الصفحات {len(win._order)} وليس 11 صفحة")
 
             bad_words = ("قيد التطوير", "SHUHDI", "شُهدي", "دلفي")
             for i, title in enumerate(win._order):
@@ -111,9 +111,35 @@ def _smoke_test():
                     if bad in joined:
                         raise RuntimeError(f"نص ممنوع «{bad}» في صفحة {title}")
                 emit(f"SMOKE OK: {title} ({type(page).__name__})")
+            # نافذة البيع المستقلة: تُبنى وتُفتح وتُغلق إغلاقاً حقيقياً
+            win.open_pos_window()
+            app.processEvents()
+            pos_win = win._pos_window
+            if pos_win is None or pos_win.page is None:
+                raise RuntimeError("نافذة البيع المستقلة لم تُبنَ")
+            if pos_win.centralWidget() is not pos_win.page:
+                raise RuntimeError("محتوى نافذة البيع ليس صفحة البيع")
+            emit("SMOKE OK: نقطة بيع (نافذة مستقلة)")
+            # فحص النصوص الممنوعة في نافذة البيع ونافذة الترجيع أيضاً
+            ret_win = pos_win.page.open_return_window()
+            app.processEvents()
+            for w in list(pos_win.findChildren(QObject)) + list(ret_win.findChildren(QObject)):
+                try:
+                    t = w.text()
+                except Exception:
+                    t = None
+                if isinstance(t, str):
+                    for bad in bad_words:
+                        if bad in t:
+                            raise RuntimeError(f"نص ممنوع «{bad}» في نافذة البيع/الترجيع")
+            emit("SMOKE OK: نقطة ترجيع (نافذة مستقلة)")
+            ret_win.force_close()
+            app.processEvents()
+            pos_win.force_close()
+            app.processEvents()
             win.close()
             con.close()
-            emit("SMOKE OK: 12 pages")
+            emit("SMOKE OK: 11 pages")
             return 0
         finally:
             for name, fn in orig.items():

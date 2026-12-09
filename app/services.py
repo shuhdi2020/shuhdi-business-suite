@@ -4,9 +4,21 @@
 تكلفة المخزون: المتوسط المرجح المتحرك، ولا تتغير تكلفة المعاملات التاريخية.
 """
 import hashlib
+from datetime import datetime
 from .config import BASE_CURRENCY
 from .database import account_id, get_setting
 from .models.accounting import post_journal
+
+def _local_date():
+    """تاريخ اليوم المحلي (بتوقيت الجهاز — الخرطوم) بصيغة YYYY-MM-DD.
+    لا UTC أبداً: SQLite يعطي date('now') بتوقيت UTC، فمبيعات ما بين
+    منتصف الليل و02:00 محلياً كانت تُسجَّل بتاريخ أمس وتختفي من
+    تقارير «اليوم» (الصندوق والتصفية ولوحة المتابعة)."""
+    return datetime.now().strftime("%Y-%m-%d")
+
+def _local_now():
+    """الآن المحلي بصيغة YYYY-MM-DD HH:MM:SS — للأعمدة الزمنية."""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 def hash_pw(pw): return hashlib.sha256(pw.encode()).hexdigest()
 def check_pw(pw, h): return hash_pw(pw) == h
@@ -114,8 +126,8 @@ def _cashbox(con, cashbox_id, amount, direction, kind, ref_id, user_id):
     new_bal = cb["balance"] + (amount if direction == "in" else -amount)
     if new_bal < -0.005: raise ValueError("رصيد الصندوق غير كافٍ")
     con.execute("UPDATE cashboxes SET balance=? WHERE id=?", (round(new_bal, 3), cashbox_id))
-    con.execute("INSERT INTO cash_movements(cashbox_id,amount,direction,kind,ref_type,ref_id,user_id) VALUES(?,?,?,?,?,?,?)",
-                (cashbox_id, amount, direction, kind, kind, ref_id, user_id))
+    con.execute("INSERT INTO cash_movements(cashbox_id,amount,direction,kind,ref_type,ref_id,user_id,date) VALUES(?,?,?,?,?,?,?,?)",
+                (cashbox_id, amount, direction, kind, kind, ref_id, user_id, _local_now()))
 
 def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", currency=BASE_CURRENCY, exchange_rate=1.0,
                     discount=0, expenses=0, cashbox_id=1, user_id=None):
@@ -127,8 +139,8 @@ def create_purchase(con, supplier_id, lines, paid=0, payment_type="cash", curren
     number = next_number(con, "purchase_invoices", "PUR")
     cur = con.cursor()
     cur.execute("""INSERT INTO purchase_invoices(number,supplier_id,subtotal,discount,expenses,total,paid,remaining,
-                   payment_type,currency,exchange_rate,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (number, supplier_id, subtotal, discount, expenses, total, paid, round(total - paid, 3), payment_type, currency, exchange_rate, user_id))
+                   payment_type,currency,exchange_rate,user_id,date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (number, supplier_id, subtotal, discount, expenses, total, paid, round(total - paid, 3), payment_type, currency, exchange_rate, user_id, _local_date()))
     inv_id = cur.lastrowid
     for pid, qty, price in lines:
         p = con.execute("SELECT name FROM products WHERE id=?", (pid,)).fetchone()
@@ -160,8 +172,8 @@ def create_sale(con, customer_id, lines, paid=0, payment_type="cash", currency=B
     number = number or next_number(con, "sales_invoices", "SAL")
     cur = con.cursor()
     cur.execute("""INSERT INTO sales_invoices(number,customer_id,subtotal,discount,total,paid,remaining,
-                   payment_type,currency,exchange_rate,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (number, customer_id, subtotal, discount, total, total_paid, remaining, payment_type, currency, exchange_rate, user_id))
+                   payment_type,currency,exchange_rate,user_id,date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (number, customer_id, subtotal, discount, total, total_paid, remaining, payment_type, currency, exchange_rate, user_id, _local_date()))
     inv_id = cur.lastrowid
     cogs = 0.0
     for pid, qty, price in lines:
@@ -251,8 +263,8 @@ def create_voucher(con, kind, amount, party="", cashbox_id=1, user_id=None, note
     if amount <= 0: raise ValueError("المبلغ يجب أن يكون أكبر من صفر")
     number = next_number(con, "vouchers", "VOU")
     cur = con.cursor()
-    cur.execute("INSERT INTO vouchers(number,kind,amount,party,cashbox_id,user_id,note) VALUES(?,?,?,?,?,?,?)",
-                (number, kind, amount, party, cashbox_id, user_id, note))
+    cur.execute("INSERT INTO vouchers(number,kind,amount,party,cashbox_id,user_id,note,date) VALUES(?,?,?,?,?,?,?,?)",
+                (number, kind, amount, party, cashbox_id, user_id, note, _local_date()))
     vid = cur.lastrowid
     if kind == "receipt":
         post_journal(con, f"سند قبض {number}", [("1000", amount, 0), ("4100", 0, amount)], ref_type="voucher", ref_id=vid, user_id=user_id)
@@ -381,8 +393,8 @@ def add_expense(con, title, amount, category="تشغيلية", cashbox_id=1, use
     if amount <= 0: raise ValueError("المبلغ يجب أن يكون أكبر من صفر")
     if not title: raise ValueError("عنوان المصروف مطلوب")
     cur = con.cursor()
-    cur.execute("INSERT INTO expenses(title,amount,category,cashbox_id,user_id,note) VALUES(?,?,?,?,?,?)",
-                (title, amount, category, cashbox_id, user_id, note))
+    cur.execute("INSERT INTO expenses(title,amount,category,cashbox_id,user_id,note,date) VALUES(?,?,?,?,?,?,?)",
+                (title, amount, category, cashbox_id, user_id, note, _local_date()))
     eid = cur.lastrowid
     post_journal(con, f"مصروف: {title}", [("5200", amount, 0), ("1000", 0, amount)],
                  ref_type="expense", ref_id=eid, user_id=user_id)
@@ -395,8 +407,8 @@ def add_revenue(con, title, amount, category="أخرى", cashbox_id=1, user_id=N
     if amount <= 0: raise ValueError("المبلغ يجب أن يكون أكبر من صفر")
     if not title: raise ValueError("عنوان الإيراد مطلوب")
     cur = con.cursor()
-    cur.execute("INSERT INTO revenues(title,amount,category,cashbox_id,user_id,note) VALUES(?,?,?,?,?,?)",
-                (title, amount, category, cashbox_id, user_id, note))
+    cur.execute("INSERT INTO revenues(title,amount,category,cashbox_id,user_id,note,date) VALUES(?,?,?,?,?,?,?)",
+                (title, amount, category, cashbox_id, user_id, note, _local_date()))
     rid = cur.lastrowid
     post_journal(con, f"إيراد: {title}", [("1000", amount, 0), ("4100", 0, amount)],
                  ref_type="revenue", ref_id=rid, user_id=user_id)

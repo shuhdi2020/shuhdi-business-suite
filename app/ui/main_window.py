@@ -31,7 +31,7 @@ from .theme import has_perm, load_permissions, toolbar_icon, developer_credit, m
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
-from .pos import POSPage
+from .pos import POSWindow, ReturnWindow
 from .purchases import PurchasesPage
 from .inventory import InventoryPage
 from .parties import PartiesPage
@@ -301,9 +301,10 @@ def clock_text(now=None):
 
 
 # (العنوان، مفتاح الصلاحية، صنف الصفحة)
+# نقطة البيع ليست صفحة في المكدس: نافذة مستقلة تملأ الشاشة وحدها
+# (أمر شُهدي 2026-12-10) — تُفتح من القائمة الجانبية والقوائم والاختصارات.
 PAGES = [
     ("الشاشة الرئيسية", "", DashboardPage),
-    ("نقطة بيع", "sales.view", POSPage),
     ("المشتريات", "purchases.view", PurchasesPage),
     ("بطاقة صنف", "inventory.view", InventoryPage),
     ("بطاقة عميل", "parties.view", PartiesPage),
@@ -344,6 +345,8 @@ class MainWindow(QMainWindow):
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
+        self._pos_window = None   # نافذة البيع المستقلة (تُبنى عند أول فتح)
+        self._ret_window = None   # نافذة الترجيع المستقلة من القائمة العلوية
         load_permissions(con, user)
         self.setWindowTitle(f"{APP_NAME_AR} — نظام التجارة والمحاسبة")
         self.setLayoutDirection(Qt.RightToLeft)
@@ -438,7 +441,9 @@ class MainWindow(QMainWindow):
             menu.addAction(act)
 
         m = bar.addMenu("حركة الفواتير")
-        nav_action(m, "نقطة بيع", "نقطة بيع")
+        act = QAction("نقطة بيع", self)
+        act.triggered.connect(self.open_pos_window)
+        m.addAction(act)
         nav_action(m, "المشتريات", "المشتريات")
         act = QAction("المرتجعات (نقطة ترجيع)", self)
         act.triggered.connect(self._open_returns)
@@ -514,17 +519,23 @@ class MainWindow(QMainWindow):
     def _build_shortcuts(self):
         """اختصارات عامة للتنقل بين الصفحات (Alt+رقم) — تعمل من أي صفحة،
         وتظهر في تلميح كل عنصر في القائمة الجانبية حتى يتعلمها المستخدم
-        من أول نظرة دون حفظ."""
+        من أول نظرة دون حفظ. نقطة البيع نافذة مستقلة لكن اختصارها Alt+2
+        ثابت كما كان حين كانت صفحة."""
         keys = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6",
                 "Alt+7", "Alt+8", "Alt+9", "Alt+0", "Alt+U", "Alt+E"]
         self._page_shortcuts = {}
-        for idx, title in enumerate(self._order):
+        order = ["الشاشة الرئيسية", "نقطة بيع"] + [t for t in self._order
+                                                   if t != "الشاشة الرئيسية"]
+        for idx, title in enumerate(order):
             if idx >= len(keys):
                 break
             key = keys[idx]
             self._page_shortcuts[title] = key
             sc = QShortcut(QKeySequence(key), self)
-            sc.activated.connect(lambda t=title: self.show_page(t))
+            if title == "نقطة بيع":
+                sc.activated.connect(self.open_pos_window)
+            else:
+                sc.activated.connect(lambda t=title: self.show_page(t))
 
     # ---------- القائمة الجانبية (هوية «التاجر» الفاخرة) ----------
     def _build_sidebar(self):
@@ -567,8 +578,11 @@ class MainWindow(QMainWindow):
         self._nav_map = []          # صف القائمة -> فهرس الصفحة في _order (None للعنوان)
         self._nav_row_for_page = {}  # فهرس الصفحة -> صف القائمة
         for header, items in _NAV_GROUPS:
+            # نقطة البيع نافذة مستقلة لا صفحة: تظهر في القائمة إن كان للمستخدم
+            # صلاحية البيع، وتُفتح بلا تبديل صفحة.
             visible = [(label, title, kind) for label, title, kind in items
-                       if title in self.pages]
+                       if title in self.pages
+                       or (title == "نقطة بيع" and has_perm(self.user, "sales.view"))]
             if not visible:
                 continue
             hdr = QListWidgetItem(header)
@@ -587,8 +601,11 @@ class MainWindow(QMainWindow):
                 if sc:
                     item.setToolTip(f"{label} — {sc}")
                 nav.addItem(item)
-                self._nav_map.append(self._order.index(title))
-                self._nav_row_for_page[self._order.index(title)] = nav.count() - 1
+                if title == "نقطة بيع":
+                    self._nav_map.append(-1)  # -1 = نافذة مستقلة لا صفحة
+                else:
+                    self._nav_map.append(self._order.index(title))
+                    self._nav_row_for_page[self._order.index(title)] = nav.count() - 1
         nav.currentRowChanged.connect(self._on_nav_row)
         lay.addWidget(nav, 1)
         self._nav_list = nav
@@ -607,6 +624,14 @@ class MainWindow(QMainWindow):
             return
         page_idx = self._nav_map[row]
         if page_idx is None:
+            self._nav_list.blockSignals(True)
+            self._nav_list.setCurrentRow(
+                self._nav_row_for_page.get(self.stack.currentIndex(), 0))
+            self._nav_list.blockSignals(False)
+            return
+        if page_idx == -1:
+            # عنصر نافذة مستقلة (نقطة بيع): افتحها وأعد تمييز الصفحة الحالية
+            self.open_pos_window()
             self._nav_list.blockSignals(True)
             self._nav_list.setCurrentRow(
                 self._nav_row_for_page.get(self.stack.currentIndex(), 0))
@@ -637,11 +662,25 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 _log_error(f"refresh:{self._order[row]}", exc)
 
+    def open_pos_window(self):
+        """نقطة بيع نافذة مستقلة مملوءة الشاشة — نافذة واحدة تُعاد استخدامها
+        فتحافظ على السلة عند الرجوع للقائمة الرئيسية وفتحها من جديد."""
+        if self._pos_window is None:
+            self._pos_window = POSWindow(self.con, self.user, return_to=self)
+        self._pos_window.show_standalone()
+
     def _open_returns(self):
-        self.show_page("نقطة بيع")
-        page = self.pages.get("نقطة بيع")
-        if page and hasattr(page, "open_return_dialog"):
-            page.open_return_dialog()
+        """نقطة ترجيع نافذة مستقلة — تُفتح من القائمة العلوية وتعود إليها."""
+        if self._ret_window is None:
+            self._ret_window = ReturnWindow(self.con, self.user, return_to=self)
+        self._ret_window.show_standalone()
+
+    def closeEvent(self, event):
+        # خروج التطبيق كاملاً: أغلق النوافذ المستقلة إغلاقاً حقيقياً معه
+        for w in (getattr(self, "_pos_window", None), getattr(self, "_ret_window", None)):
+            if w is not None:
+                w.force_close()
+        super().closeEvent(event)
 
     def _open_debt_statement(self):
         self.show_page("بطاقة عميل")
