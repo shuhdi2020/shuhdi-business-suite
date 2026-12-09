@@ -7,9 +7,8 @@ import json
 
 try:
     from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-                                   QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
-                                   QMessageBox, QDialog, QDialogButtonBox, QFormLayout,
-                                   QDoubleSpinBox, QTabWidget, QInputDialog)
+                                   QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout,
+                                   QDoubleSpinBox, QTabWidget)
     from PySide6.QtCore import Qt
     QT_AVAILABLE = True
 except ImportError:
@@ -22,7 +21,9 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, align_numbers, fit_table, stat_card
+    from .theme import (has_perm, align_numbers, fit_table, stat_card, chain_enter,
+                          input_number, input_text, msg_error, msg_info, msg_warn,
+                          arabic_button_box)
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -43,13 +44,16 @@ except ImportError:
     def stat_card(title, value, subtitle=""):
         return None, None
 
+    def chain_enter(fields, final=None):
+        pass
+
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
     from ..database import init_db, get_setting
     from ..services import (create_voucher, add_expense, add_revenue,
                             transfer_cashbox, cashbox_summary, open_shift, close_shift)
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
     from app.database import init_db, get_setting
     from app.services import (create_voucher, add_expense, add_revenue,
                               transfer_cashbox, cashbox_summary, open_shift, close_shift)
@@ -81,7 +85,7 @@ class _MoneyDialog(QDialog):
         self.amount = QDoubleSpinBox()
         self.amount.setRange(0.01, 10_000_000_000)
         self.amount.setDecimals(currency_decimals(_cur(con)))
-        form.addRow(amount_label + f" ({_cur(con)}):", self.amount)
+        form.addRow(amount_label + f" ({currency_short(_cur(con))}):", self.amount)
         self.cashbox = QComboBox()
         for row in con.execute("SELECT id, name FROM cashboxes ORDER BY id"):
             self.cashbox.addItem(row["name"], row["id"])
@@ -91,9 +95,12 @@ class _MoneyDialog(QDialog):
         self.note = QLineEdit()
         form.addRow("ملاحظة:", self.note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addWidget(buttons)
+        # Enter: المبلغ → البيان → الملاحظة → تأكيد — بلا فأرة
+        chain_enter([self.amount, self.party, self.note], final=self.accept)
 
 
 class CashboxWidget(QWidget):
@@ -131,9 +138,10 @@ class CashboxWidget(QWidget):
         for key, label, color in (("cash_in", "مقبوضات نقدية اليوم", COLORS["green"]),
                                   ("cash_out", "صادر اليوم", COLORS["red"]),
                                   ("net", "صافي اليوم", COLORS["green"] if summ["net"] >= 0 else COLORS["red"])):
-            card, val = stat_card(label, _fmt(summ[key], cur0) + " " + cur0)
+            card, val, cur_lab = stat_card(label, _fmt(summ[key], cur0))
+            cur_lab.setText(currency_short(cur0))
             val.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {color};")
-            self._summ_vals[key] = val
+            self._summ_vals[key] = (val, cur_lab)
             srow.addWidget(card)
         l1.addLayout(srow)
         bar = QHBoxLayout()
@@ -219,7 +227,7 @@ class CashboxWidget(QWidget):
 
     def _need_perm(self, perm):
         if self.user and not has_perm(self.user, perm):
-            QMessageBox.warning(self, "صلاحية", "ليس لديك صلاحية تنفيذ هذه العملية.")
+            msg_warn(self, "صلاحية", "ليس لديك صلاحية تنفيذ هذه العملية.")
             return False
         return True
 
@@ -228,14 +236,15 @@ class CashboxWidget(QWidget):
         from datetime import date as _date
         _today = _date.today().isoformat()
         summ = cashbox_summary(self.con, _today, _today)
-        for key, val in self._summ_vals.items():
-            val.setText(_fmt(summ[key], cur) + " " + cur)
-        self._summ_vals["net"].setStyleSheet(
+        for key, (val, cur_lab) in self._summ_vals.items():
+            val.setText(_fmt(summ[key], cur))
+            cur_lab.setText(currency_short(cur))
+        self._summ_vals["net"][0].setStyleSheet(
             f"font-size: 18px; font-weight: bold; color: {COLORS['green'] if summ['net'] >= 0 else COLORS['red']};")
         boxes = self.con.execute("SELECT * FROM cashboxes ORDER BY id").fetchall()
         self.boxes_table.setRowCount(len(boxes))
         for i, b in enumerate(boxes):
-            for j, v in enumerate([b["name"], b["currency"], _fmt(b["opening_balance"], b["currency"]),
+            for j, v in enumerate([b["name"], currency_short(b["currency"]), _fmt(b["opening_balance"], b["currency"]),
                                   _fmt(b["balance"], b["currency"])]):
                 self.boxes_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.boxes_table, 0)
@@ -288,10 +297,10 @@ class CashboxWidget(QWidget):
     def _on_add_cashbox(self):
         if not self._need_perm("cash.manage"):
             return
-        name, ok = QInputDialog.getText(self, "إضافة صندوق", "اسم الصندوق:")
+        name, ok = input_text(self, "إضافة صندوق", "اسم الصندوق:")
         if not ok or not name.strip():
             return
-        opening, ok = QInputDialog.getDouble(self, "إضافة صندوق", "الرصيد الافتتاحي:", 0, 0, 1e12, 3)
+        opening, ok = input_number(self, "إضافة صندوق", "الرصيد الافتتاحي:", 0, 0, 1e12, 3)
         if not ok:
             return
         try:
@@ -299,7 +308,7 @@ class CashboxWidget(QWidget):
                              (name.strip(), opening, opening))
             self.con.commit()
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر إضافة الصندوق: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إضافة الصندوق: {exc}")
             return
         self.refresh()
 
@@ -313,9 +322,9 @@ class CashboxWidget(QWidget):
             _vid, number = create_voucher(self.con, kind, dlg.amount.value(), dlg.party.text().strip(),
                                           dlg.cashbox.currentData(), self._uid(), dlg.note.text().strip())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر إنشاء السند: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إنشاء السند: {exc}")
             return
-        QMessageBox.information(self, "سند", f"تم إنشاء السند {number}.")
+        msg_info(self, "سند", f"تم إنشاء السند {number}.")
         self.refresh()
 
     def _on_expense(self):
@@ -328,9 +337,9 @@ class CashboxWidget(QWidget):
             add_expense(self.con, dlg.party.text().strip() or "مصروف", dlg.amount.value(),
                         "تشغيلية", dlg.cashbox.currentData(), self._uid(), dlg.note.text().strip())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر تسجيل المصروف: {exc}")
+            msg_error(self, "خطأ", f"تعذّر تسجيل المصروف: {exc}")
             return
-        QMessageBox.information(self, "مصروف", "تم تسجيل المصروف بقيد متوازن وخصمه من الصندوق.")
+        msg_info(self, "مصروف", "تم تسجيل المصروف بقيد متوازن وخصمه من الصندوق.")
         self.refresh()
 
     def _on_revenue(self):
@@ -343,9 +352,9 @@ class CashboxWidget(QWidget):
             add_revenue(self.con, dlg.party.text().strip() or "إيراد", dlg.amount.value(),
                         "أخرى", dlg.cashbox.currentData(), self._uid(), dlg.note.text().strip())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر تسجيل الإيراد: {exc}")
+            msg_error(self, "خطأ", f"تعذّر تسجيل الإيراد: {exc}")
             return
-        QMessageBox.information(self, "إيراد", "تم تسجيل الإيراد بقيد متوازن وإضافته إلى الصندوق.")
+        msg_info(self, "إيراد", "تم تسجيل الإيراد بقيد متوازن وإضافته إلى الصندوق.")
         self.refresh()
 
     def _on_transfer(self):
@@ -368,9 +377,10 @@ class CashboxWidget(QWidget):
         note = QLineEdit()
         form.addRow("من صندوق:", from_box)
         form.addRow("إلى صندوق:", to_box)
-        form.addRow(f"المبلغ ({_cur(self.con)}):", amount)
+        form.addRow(f"المبلغ ({currency_short(_cur(self.con))}):", amount)
         form.addRow("ملاحظة:", note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons, ok_text="تحويل")
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         form.addWidget(buttons)
@@ -379,9 +389,9 @@ class CashboxWidget(QWidget):
         try:
             transfer_cashbox(self.con, from_box.currentData(), to_box.currentData(),
                              amount.value(), self._uid(), note.text().strip())
-            QMessageBox.information(self, "تحويل", "تم التحويل بين الصندوقين.")
+            msg_info(self, "تحويل", "تم التحويل بين الصندوقين.")
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر التحويل: {exc}")
+            msg_error(self, "خطأ", f"تعذّر التحويل: {exc}")
             return
         self.refresh()
 
@@ -390,14 +400,14 @@ class CashboxWidget(QWidget):
             return
         open_rows = self.con.execute("SELECT id FROM shifts WHERE status='open'").fetchall()
         if open_rows:
-            QMessageBox.warning(self, "وردية", "توجد وردية مفتوحة بالفعل — أغلقها أولاً.")
+            msg_warn(self, "وردية", "توجد وردية مفتوحة بالفعل — أغلقها أولاً.")
             return
         try:
             sid = open_shift(self.con, self._selected_cashbox_id(), self._uid())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر فتح الوردية: {exc}")
+            msg_error(self, "خطأ", f"تعذّر فتح الوردية: {exc}")
             return
-        QMessageBox.information(self, "وردية", f"تم فتح الوردية رقم {sid}.")
+        msg_info(self, "وردية", f"تم فتح الوردية رقم {sid}.")
         self.refresh()
 
     def _on_close_shift(self):
@@ -407,25 +417,25 @@ class CashboxWidget(QWidget):
         open_row = self.con.execute(
             "SELECT * FROM shifts WHERE status='open' ORDER BY id DESC LIMIT 1").fetchone()
         if not open_row:
-            QMessageBox.information(self, "وردية", "لا توجد وردية مفتوحة.")
+            msg_info(self, "وردية", "لا توجد وردية مفتوحة.")
             return
         expected = self.con.execute("SELECT balance FROM cashboxes WHERE id=?",
                                     (open_row["cashbox_id"],)).fetchone()["balance"]
-        actual, ok = QInputDialog.getDouble(
+        actual, ok = input_number(
             self, "إغلاق وردية",
-            f"النقد المتوقع في الصندوق: {_fmt(expected, _cur(self.con))} {_cur(self.con)}\nأدخل النقد الفعلي الذي تم عدّه:",
+            f"النقد المتوقع في الصندوق: {_fmt(expected, _cur(self.con))} {currency_short(_cur(self.con))}\nأدخل النقد الفعلي الذي تم عدّه:",
             float(expected), 0, 1e12, currency_decimals(_cur(self.con)))
         if not ok:
             return
         try:
             diff = close_shift(self.con, open_row["id"], actual, self._uid())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر إغلاق الوردية: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إغلاق الوردية: {exc}")
             return
         if diff == 0:
-            QMessageBox.information(self, "مطابقة", "الوردية مطابقة تماماً — لا يوجد فرق.")
+            msg_info(self, "مطابقة", "الوردية مطابقة تماماً — لا يوجد فرق.")
         elif diff > 0:
-            QMessageBox.warning(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff, _cur(self.con))} {_cur(self.con)}.")
+            msg_warn(self, "مطابقة", f"يوجد زيادة نقدية: {_fmt(diff, _cur(self.con))} {currency_short(_cur(self.con))}.")
         else:
-            QMessageBox.warning(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff), _cur(self.con))} {_cur(self.con)}.")
+            msg_warn(self, "مطابقة", f"يوجد عجز نقدي: {_fmt(abs(diff), _cur(self.con))} {currency_short(_cur(self.con))}.")
         self.refresh()

@@ -11,7 +11,7 @@ import json
 try:
     from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                    QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
-                                   QMessageBox, QDialog, QDialogButtonBox, QListWidget,
+                                   QDialog, QDialogButtonBox, QListWidget,
                                    QListWidgetItem, QAbstractItemView)
     from PySide6.QtCore import Qt
     QT_AVAILABLE = True
@@ -25,7 +25,8 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, section_label, align_numbers, fit_table
+    from .theme import (has_perm, section_label, align_numbers, fit_table, msg_error,
+                          msg_info, msg_warn, msg_confirm, arabic_button_box)
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -48,12 +49,12 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS, BASE_CURRENCY, currency_decimals
+    from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
     from ..database import init_db, get_setting
     from ..services import create_inventory_count, approve_inventory_count
     from .printing import table_html, print_html
 except ImportError:
-    from app.config import COLORS, BASE_CURRENCY, currency_decimals
+    from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short
     from app.database import init_db, get_setting
     from app.services import create_inventory_count, approve_inventory_count
     from app.ui.printing import table_html, print_html
@@ -112,8 +113,10 @@ class _CreateCountDialog(QDialog):
         layout.addWidget(self.products_list)
         self.note_edit = QLineEdit()
         self.note_edit.setPlaceholderText("ملاحظة (اختياري)")
+        self.note_edit.returnPressed.connect(self.accept)
         layout.addWidget(self.note_edit)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons, ok_text="إنشاء")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -172,7 +175,8 @@ class CountsWidget(QWidget):
         self.new_btn = QPushButton("إنشاء جرد جديد")
         self.new_btn.clicked.connect(self._on_create)
         bar.addWidget(self.new_btn)
-        self.approve_btn = QPushButton("اعتماد الجرد بعد المراجعة")
+        self.approve_btn = QPushButton("حفظ الجرد")
+        self.approve_btn.setObjectName("gold")
         self.approve_btn.clicked.connect(self._on_approve)
         bar.addWidget(self.approve_btn)
         self.print_btn = QPushButton("طباعة التقرير النهائي")
@@ -234,29 +238,29 @@ class CountsWidget(QWidget):
     # ---------- إنشاء ----------
     def _on_create(self):
         if self.user and not has_perm(self.user, "counts.create"):
-            QMessageBox.warning(self, "صلاحية", "ليس لديك صلاحية إنشاء جرد.")
+            msg_warn(self, "صلاحية", "ليس لديك صلاحية إنشاء جرد.")
             return
         dlg = _CreateCountDialog(self.con, self)
         if dlg.exec() != QDialog.Accepted:
             return
         product_ids = dlg.selected_product_ids()
         if not product_ids:
-            QMessageBox.warning(self, "الجرد", "لم يتم اختيار أي صنف للجرد.")
+            msg_warn(self, "الجرد", "لم يتم اختيار أي صنف للجرد.")
             return
         kind = dlg.kind_combo.currentText()
         try:
             cid, number = create_inventory_count(
                 self.con, kind, product_ids, self.user.get("id") if self.user else None)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر إنشاء الجرد: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إنشاء الجرد: {exc}")
             return
         if dlg.note_edit.text().strip():
             self.con.execute("UPDATE inventory_counts SET note=? WHERE id=?",
                              (dlg.note_edit.text().strip(), cid))
             self.con.commit()
-        QMessageBox.information(
-            self, "الجرد", f"تم إنشاء الجرد {number} — الكمية الدفترية مجمّدة وقت الإنشاء "
-                           f"({len(product_ids)} صنفاً). لا تُعدَّل الأرصدة إلا بعد الاعتماد.")
+        msg_info(
+            self, "الجرد", f"تم إنشاء الجرد {number} ({len(product_ids)} صنفاً) — "
+                           "اكتب الكمية الفعلية بجانب كل صنف ثم اضغط «حفظ الجرد».")
         self.current_count_id = cid
         self.refresh()
 
@@ -309,7 +313,7 @@ class CountsWidget(QWidget):
             if actual < 0:
                 raise ValueError
         except ValueError:
-            QMessageBox.warning(self, "الكمية", "الكمية الفعلية يجب أن تكون رقماً غير سالب.")
+            msg_warn(self, "الكمية", "الكمية الفعلية يجب أن تكون رقماً غير سالب.")
             self._load_lines(self.current_count_id)
             return
         ln = self._lines[row]
@@ -328,45 +332,44 @@ class CountsWidget(QWidget):
         total_value = sum(round((self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"]) * (ln["avg_cost"] or 0), 3)
                           for ln in self._lines)
         self.summary_label.setText(
-            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value, _cur(self.con))} {_cur(self.con)} "
+            f"إجمالي الفرق: {total_diff} | قيمة الفرق: {_fmt(total_value, _cur(self.con))} {currency_short(_cur(self.con))} "
             f"| عدد الأصناف: {len(self._lines)}")
 
     # ---------- الاعتماد ----------
     def _on_approve(self):
         if not self.current_count_id:
-            QMessageBox.information(self, "الجرد", "اختر جرداً من القائمة أولاً.")
+            msg_info(self, "الجرد", "اختر جرداً من القائمة أولاً.")
             return
         if self.user and not has_perm(self.user, "counts.approve"):
-            QMessageBox.warning(self, "صلاحية", "ليس لديك صلاحية اعتماد الجرد.")
+            msg_warn(self, "صلاحية", "ليس لديك صلاحية اعتماد الجرد.")
             return
         count = self.con.execute("SELECT * FROM inventory_counts WHERE id=?",
                                  (self.current_count_id,)).fetchone()
         if not count:
             return
         if count["status"] == "approved":
-            QMessageBox.information(self, "الجرد", "هذا الجرد معتمد مسبقاً ولا يمكن تعديله.")
+            msg_info(self, "الجرد", "هذا الجرد معتمد مسبقاً ولا يمكن تعديله.")
             return
         diffs = [(ln["name"], round(self._actuals.get(ln["product_id"], ln["book_qty"]) - ln["book_qty"], 3))
                  for ln in self._lines]
         changed = [f"{n}: {d:+}" for n, d in diffs if d]
-        msg = ("راجع الفروقات قبل الاعتماد — بعد الاعتماد تُعدَّل الأرصدة وتُقيَّد الفروقات ولا يمكن التراجع:\n"
+        msg = ("حفظ الجرد يعدّل الأرصدة نهائياً — راجع الفروقات أولاً:\n"
                + ("\n".join(changed) if changed else "لا توجد فروقات."))
-        if QMessageBox.question(self, "اعتماد الجرد", msg,
-                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if not msg_confirm(self, "اعتماد الجرد", msg):
             return
         try:
             approve_inventory_count(self.con, self.current_count_id, dict(self._actuals),
                                     self.user.get("id") if self.user else None)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر اعتماد الجرد: {exc}")
+            msg_error(self, "خطأ", f"تعذّر اعتماد الجرد: {exc}")
             return
-        QMessageBox.information(self, "الجرد", "تم اعتماد الجرد وتسوية الفروقات في المخزون والقيود.")
+        msg_info(self, "الجرد", "تم اعتماد الجرد وتسوية الفروقات في المخزون والقيود.")
         self.refresh()
 
     # ---------- طباعة التقرير النهائي ----------
     def _on_print(self):
         if not self.current_count_id:
-            QMessageBox.information(self, "طباعة", "اختر جرداً من القائمة أولاً.")
+            msg_info(self, "طباعة", "اختر جرداً من القائمة أولاً.")
             return
         count = self.con.execute("SELECT * FROM inventory_counts WHERE id=?",
                                  (self.current_count_id,)).fetchone()
@@ -384,4 +387,4 @@ class CountsWidget(QWidget):
         try:
             print_html(self, html_doc, printer_name=get_setting(self.con, "a4_printer", "") or None)
         except RuntimeError as exc:
-            QMessageBox.warning(self, "الطباعة", str(exc))
+            msg_warn(self, "الطباعة", str(exc))

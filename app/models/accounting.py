@@ -12,7 +12,7 @@ def post_journal(con, description, lines, ref_type=None, ref_id=None, user_id=No
         raise ValueError(f"القيد غير متوازن: مدين {total_d} ≠ دائن {total_c}")
     cur = con.cursor()
     n = con.execute("SELECT COUNT(*) c FROM journal_entries").fetchone()["c"] + 1
-    number = f"JE-{n:06d}"
+    number = f"{n:06d}"  # أرقام صافية بلا بادئة لاتينية
     cur.execute("INSERT INTO journal_entries(number,date,description,ref_type,ref_id,user_id) VALUES(?,date('now'),?,?,?,?)",
                 (number, description, ref_type, ref_id, user_id))
     eid = cur.lastrowid

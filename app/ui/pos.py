@@ -11,15 +11,18 @@
 """
 import math
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
-                               QTextBrowser, QDialog, QInputDialog, QGridLayout, QScrollArea,
+                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
+                               QTextBrowser, QDialog, QGridLayout, QScrollArea,
                                QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
 from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import create_sale, record_return
 from ..database import get_setting, set_setting
-from .theme import has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button, fit_table
+from .theme import (has_perm, fmt_money, fmt_amount, align_numbers, page_icon_button,
+                      fit_table, chain_enter, input_number, msg_error, msg_info,
+                      msg_warn, msg_confirm, arabic_button_box)
+from .flowlayout import FlowLayout
 from .printing import invoice_html, print_html
 
 CREDIT_CONFIRM_MSG = ("عفواً.. المدفوع لا يساوي إجمالي الفاتورة. "
@@ -57,6 +60,7 @@ class _KeypadDialog(QDialog):
             grid.addWidget(b, i // 3, i % 3)
         lay.addLayout(grid)
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(btns, ok_text="موافق")
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -108,11 +112,10 @@ class POSPage(QWidget):
         lay.setSpacing(8)
         title = QLabel("نقطة بيع"); title.setObjectName("title"); lay.addWidget(title)
 
-        # شريط أدوات نقطة البيع — صف أيقونات واحد: تسمية قصيرة على الزر،
-        # والتسمية الكاملة + الاختصار في التلميح (حتى لا يُقصّ النص بخط كبير).
+        # شريط أدوات نقطة البيع — أزرار تلتف لصف جديد عند ضيق النافذة
+        # (FlowLayout) بدل قصّها أو إظهار شريط تمرير أفقي.
         self._tb_btns = {}
-        tb = QHBoxLayout()
-        tb.setSpacing(4)
+        tb = FlowLayout()
         for short, full, slot, kind in [
             ("جديدة", "فاتورة جديدة — F8", self._new_invoice, "plus"),
             ("على الحساب", "بيع على الحساب — Ctrl+Q", self._on_account, "person"),
@@ -131,7 +134,6 @@ class POSPage(QWidget):
             b.setToolTip(full)
             self._tb_btns[short] = b
             tb.addWidget(b)
-        tb.addStretch()
         lay.addLayout(tb)
 
         # رأس الفاتورة — صندوق منظم
@@ -148,11 +150,20 @@ class POSPage(QWidget):
         self.customer_edit = QLineEdit()
         self.customer_edit.setPlaceholderText("اكتب اسم العميل (إكمال تلقائي)…")
         self.customer_edit.textChanged.connect(self._on_customer_text)
+        # Enter في العميل ينزل للقارئ مباشرة — بلا فأرة
+        self.customer_edit.returnPressed.connect(lambda: self.barcode.setFocus())
         head.addWidget(self.customer_edit, 0, 3)
         self.customer_id = None
         head.addWidget(QLabel("ملاحظات:"), 0, 4)
         self.note = QLineEdit()
+        self.note.returnPressed.connect(lambda: self.barcode.setFocus())
         head.addWidget(self.note, 0, 5)
+        # تحذير الدين القديم: يظهر فور اختيار عميل عليه دين — قبل البيع.
+        self.debt_label = QLabel("")
+        self.debt_label.setWordWrap(True)
+        self.debt_label.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['red']};")
+        self.debt_label.hide()
+        head.addWidget(self.debt_label, 1, 0, 1, 2)
         head.addWidget(QLabel("القارئ:"), 1, 2)
         self.barcode = QLineEdit()
         self.barcode.setPlaceholderText("باركود…")
@@ -165,6 +176,9 @@ class POSPage(QWidget):
         # جدول أصناف الفاتورة (أعمدة دلفي التسعة)
         self.lines_table = QTableWidget(0, 9)
         self.lines_table.setMinimumHeight(180)
+        # سقف الارتفاع حتى تبقى لوحة الإجماليات والمدفوع ظاهرة في شاشة 768
+        # بلا تمرير طويل — الجدول نفسه يمرر داخلياً عند كثرة الأصناف.
+        self.lines_table.setMaximumHeight(240)
         self.lines_table.setHorizontalHeaderLabels(
             ["رقم الصنف", "الوصف", "الكود", "الكمية بالقطعة", "سعر القطعة",
              "الكمية بالصندوق", "سعر الصندوق", "القيمة", "الوحدة"])
@@ -195,12 +209,19 @@ class POSPage(QWidget):
         self.total_big = QLabel("الإجمالي النهائي: 0.00 SDG")
         self.total_big.setStyleSheet(f"font-size: 32px; font-weight: bold; color: {COLORS['gold_light']}; background: {COLORS['navy']}; padding: 8px; border-radius: 3px;")
         totals.addWidget(self.total_big)
+        # التسمية فوق الخانة بدل بادئة طويلة داخلها — اللوحة أضيق فتناسب
+        # الشاشات الصغيرة، والرقم يبقى كبيراً واضحاً.
+        paid_lbl = QLabel("المدفوع نقداً")
+        paid_lbl.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {COLORS['green']};")
+        totals.addWidget(paid_lbl)
         self.paid = QDoubleSpinBox()
-        self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur())); self.paid.setPrefix("المدفوع نقداً: ")
+        self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur()))
         self.paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
         self.paid.valueChanged.connect(self._recalc)
         totals.addWidget(self.paid)
-        self.remain_label = QLabel("المتبقي: 0.00 SDG")
+        # Enter: الخصم → المدفوع → ترحيل الفاتورة — بلا فأرة
+        chain_enter([self.discount, self.paid], final=self._confirm)
+        self.remain_label = QLabel(f"المتبقي: {fmt_money(0, self._cur())}")
         self.remain_label.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; background: white; padding: 6px;")
         totals.addWidget(self.remain_label)
         quick = QHBoxLayout()
@@ -237,6 +258,8 @@ class POSPage(QWidget):
         scroll = QScrollArea()
         scroll.setWidget(content)
         scroll.setWidgetResizable(True)
+        # لا شريط تمرير أفقي أبداً: الصفوف تلتف بدل القصّ.
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QScrollArea.NoFrame)
         page_lay = QVBoxLayout(self)
         page_lay.setContentsMargins(0, 0, 0, 0)
@@ -306,13 +329,13 @@ class POSPage(QWidget):
 
     def _add_to_cart(self, p):
         if p["qty"] <= 0:
-            QMessageBox.warning(self, "غير متاح", f"الصنف {p['name']} غير متوفر في المخزون.")
+            msg_warn(self, "غير متاح", f"الصنف {p['name']} غير متوفر في المخزون.")
             return
         price = self._price_for_customer(p)
         item = self.cart.get(p["id"])
         if item:
             if item["qty"] + 1 > p["qty"]:
-                QMessageBox.warning(self, "كمية غير كافية", f"الكمية المتاحة من {p['name']} هي {p['qty']}.")
+                msg_warn(self, "كمية غير كافية", f"الكمية المتاحة من {p['name']} هي {p['qty']}.")
                 return
             item["qty"] += 1
         else:
@@ -332,7 +355,7 @@ class POSPage(QWidget):
             self._add_to_cart(row)
             self.barcode.clear()
         else:
-            QMessageBox.warning(self, "غير موجود", f"لا يوجد صنف بالباركود {q}.")
+            msg_warn(self, "غير موجود", f"لا يوجد صنف بالباركود {q}.")
 
     def _render_lines(self):
         self.lines_table.setRowCount(len(self.cart))
@@ -372,10 +395,21 @@ class POSPage(QWidget):
 
     def _recalc(self):
         _sub, total = self._totals()
-        paid = min(self.paid.value(), total) if total else self.paid.value()
+        paid = self.paid.value()
         cur = self._cur()
         self.total_big.setText(f"الإجمالي النهائي: {fmt_money(total, cur)}")
-        self.remain_label.setText(f"المتبقي: {fmt_money(total - paid, cur)}")
+        if total > 0 and paid > total:
+            # دفع أكثر من الإجمالي: الباقي يُرجع للزبون — يُعرض واضحاً بدل سالب مربك
+            self.remain_label.setText(f"الباقي للزبون: {fmt_money(paid - total, cur)}")
+            self.remain_label.setStyleSheet(
+                f"font-size: 28px; font-weight: bold; color: {COLORS['green']}; "
+                f"background: {COLORS['green_bg']}; padding: 6px;")
+        else:
+            remaining = max(0.0, total - paid)
+            self.remain_label.setText(f"المتبقي: {fmt_money(remaining, cur)}")
+            self.remain_label.setStyleSheet(
+                f"font-size: 28px; font-weight: bold; color: {COLORS['navy']}; "
+                "background: white; padding: 6px;")
         for key, b in self._quick_btns.items():
             if total <= 0:
                 b.setEnabled(False)
@@ -400,10 +434,10 @@ class POSPage(QWidget):
     def _edit_qty(self):
         pid = self._selected_pid()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
+            msg_warn(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
             return
         it = self.cart[pid]
-        qty, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, it["stock"], 3)
+        qty, ok = input_number(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, it["stock"], 3)
         if ok:
             it["qty"] = qty
             self._render_lines()
@@ -411,10 +445,10 @@ class POSPage(QWidget):
     def _edit_price(self):
         pid = self._selected_pid()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
+            msg_warn(self, "تنبيه", "اختر صنفاً من الفاتورة أولاً.")
             return
         it = self.cart[pid]
-        price, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر {it['name']}:", it["price"], 0, 10**9, currency_decimals(self._cur()))
+        price, ok = input_number(self, "تعديل السعر", f"سعر {it['name']}:", it["price"], 0, 10**9, currency_decimals(self._cur()))
         if ok:
             it["price"] = price
             self._render_lines()
@@ -430,6 +464,7 @@ class POSPage(QWidget):
     def _on_customer_text(self, text):
         text = text.strip()
         self.customer_id = None
+        self.debt_label.hide()
         if not text:
             self._recalc()
             return
@@ -442,18 +477,33 @@ class POSPage(QWidget):
             n = self.con.execute("SELECT COUNT(*) c FROM customers WHERE name LIKE ?", (f"%{text}%",)).fetchone()["c"]
             if n == 1:
                 self.customer_id = row["id"]
+        if self.customer_id:
+            # ذكي: دين قديم؟ حذّر البائع فوراً قبل البيع — لا مفاجآت بعد الترحيل
+            from ..services import customer_balance
+            bal = customer_balance(self.con, self.customer_id)
+            if bal < 0:
+                self.debt_label.setText(
+                    f"⚠ عليه دين قديم: {fmt_money(-bal, self._cur())} — اطلب السداد قبل البيع")
+                self.debt_label.setStyleSheet(
+                    f"font-size: 16px; font-weight: bold; color: {COLORS['red']};")
+                self.debt_label.show()
+            elif bal > 0:
+                self.debt_label.setText(f"له رصيد دائن: {fmt_money(bal, self._cur())}")
+                self.debt_label.setStyleSheet(
+                    f"font-size: 16px; font-weight: bold; color: {COLORS['green']};")
+                self.debt_label.show()
         self._recalc()
 
     def _show_customer_card(self):
         if not self.customer_id:
-            QMessageBox.information(self, "البطاقة", "اكتب اسم العميل أولاً في حقل العميل.")
+            msg_info(self, "البطاقة", "اكتب اسم العميل أولاً في حقل العميل.")
             return
         row = self.con.execute("SELECT * FROM customers WHERE id=?", (self.customer_id,)).fetchone()
         if not row:
             return
         from ..services import customer_balance
         bal = customer_balance(self.con, self.customer_id)
-        QMessageBox.information(
+        msg_info(
             self, "بطاقة العميل",
             f"العميل: {row['name']}\nالهاتف: {row['phone'] or '—'}\n"
             f"المنطقة: {row['region'] or '—'} — المندوب: {row['sales_rep'] or '—'}\n"
@@ -474,7 +524,7 @@ class POSPage(QWidget):
 
     def _held_dialog(self):
         if not self.held:
-            QMessageBox.information(self, "فواتير معلقة", "لا توجد فواتير معلقة.")
+            msg_info(self, "فواتير معلقة", "لا توجد فواتير معلقة.")
             return
         dlg = QDialog(self)
         dlg.setWindowTitle("فواتير معلقة")
@@ -499,11 +549,11 @@ class POSPage(QWidget):
     def _on_account(self):
         """ع الحساب: البيع الآجل على حساب العميل المحدد."""
         if not self.customer_id:
-            QMessageBox.warning(self, "على الحساب", "اكتب اسم العميل أولاً — العميل يجب أن يكون مسجَّلاً في بطاقة العميل.")
+            msg_warn(self, "على الحساب", "اكتب اسم العميل أولاً — العميل يجب أن يكون مسجَّلاً في بطاقة العميل.")
             return
         self.paid.setValue(0)
         self._recalc()
-        QMessageBox.information(self, "على الحساب", "الفاتورة على حساب العميل — المدفوع 0 وسيُسجَّل الباقي ديناً عليه عند الترحيل.")
+        msg_info(self, "على الحساب", "الفاتورة على حساب العميل — المدفوع 0 وسيُسجَّل الباقي ديناً عليه عند الترحيل.")
 
     def _clear(self):
         self.cart.clear()
@@ -518,25 +568,23 @@ class POSPage(QWidget):
     # ---------- الترحيل والطباعة ----------
     def _confirm(self):
         if not self.cart:
-            QMessageBox.warning(self, "سلة فارغة", "أضف أصنافاً إلى الفاتورة أولاً.")
+            msg_warn(self, "سلة فارغة", "أضف أصنافاً إلى الفاتورة أولاً.")
             return
         if self.discount.value() > 0 and not has_perm(self.user, "sales.discount"):
-            QMessageBox.warning(self, "لا توجد صلاحية", "ليس لديك صلاحية منح خصم. أزل الخصم أو اطلب من المدير.")
+            msg_warn(self, "لا توجد صلاحية", "ليس لديك صلاحية منح خصم. أزل الخصم أو اطلب من المدير.")
             return
         _sub, total = self._totals()
         paid = min(self.paid.value(), total)
         allow_credit = has_perm(self.user, "sales.credit") or has_perm(self.user, "sales.*") or (self.user or {}).get("role") == "admin"
         if paid < total:
             if not self.customer_id:
-                QMessageBox.warning(self, "بيع آجل", "المدفوع أقل من الإجمالي — اختر عميلاً مسجَّلاً لتسجيل الباقي ديناً عليه.")
+                msg_warn(self, "بيع آجل", "المدفوع أقل من الإجمالي — اختر عميلاً مسجَّلاً لتسجيل الباقي ديناً عليه.")
                 return
             if not allow_credit:
-                QMessageBox.warning(self, "بيع آجل غير مسموح", "ليس لديك صلاحية البيع الآجل أو الجزئي.")
+                msg_warn(self, "بيع آجل غير مسموح", "ليس لديك صلاحية البيع الآجل أو الجزئي.")
                 return
             # رسالة دلفي حرفياً قبل الترحيل الآجل
-            ans = QMessageBox.question(self, "تأكيد الترحيل", CREDIT_CONFIRM_MSG,
-                                       QMessageBox.Ok | QMessageBox.Cancel)
-            if ans != QMessageBox.Ok:
+            if not msg_confirm(self, "تأكيد الترحيل", CREDIT_CONFIRM_MSG):
                 return
         number = _invoice_number(self.con)
         lines = [(pid, it["qty"], it["price"]) for pid, it in self.cart.items()]
@@ -547,17 +595,30 @@ class POSPage(QWidget):
                 discount=self.discount.value(), cashbox_id=1,
                 user_id=(self.user or {}).get("id"), allow_credit=True, number=number)
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر اعتماد البيع", str(e))
+            msg_error(self, "تعذّر اعتماد البيع", str(e))
             return
         set_setting(self.con, "pos_last_number", number)
         self.last_invoice_id = inv_id
-        QMessageBox.information(self, "تم البيع", f"تم ترحيل الفاتورة {number} بنجاح.")
-        self._print_invoice(inv_id, number)
+        # الباقي للزبون يظهر فوراً في رسالة النجاح — بلا تمرير للأسفل
+        typed = self.paid.value()
+        change = typed - total
+        if change > 0:
+            msg_info(self, "تم البيع",
+                     f"تم ترحيل الفاتورة {number} بنجاح. "
+                     f"الباقي للزبون: {fmt_money(change, self._cur())}.")
+        elif paid < total:
+            msg_info(self, "تم البيع",
+                     f"تم ترحيل الفاتورة {number} بنجاح. "
+                     f"المتبقي ديناً على العميل: {fmt_money(total - paid, self._cur())}.")
+        else:
+            msg_info(self, "تم البيع", f"تم ترحيل الفاتورة {number} بنجاح.")
+        # لا طباعة تلقائية إطلاقاً — الفاتورة تُطبع فقط عند طلبها بزر الطباعة (F1).
         self._clear()
 
     def _print_invoice(self, inv_id, number):
         try:
-            html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
+            # حجم الفاتورة وخطها من إعدادات الفاتورة الخاصة (بلا مقاس مثبت هنا).
+            html = invoice_html(self.con, inv_id, kind="sale")
             print_html(self, html)
         except Exception:
             dlg = QDialog(self)
@@ -575,7 +636,7 @@ class POSPage(QWidget):
 
     def _reprint_last(self):
         if not self.last_invoice_id:
-            QMessageBox.information(self, "الطباعات", "لا توجد فاتورة مرّحلة في هذه الجلسة بعد.")
+            msg_info(self, "الطباعات", "لا توجد فاتورة مرّحلة في هذه الجلسة بعد.")
             return
         number = self.con.execute("SELECT number FROM sales_invoices WHERE id=?", (self.last_invoice_id,)).fetchone()
         self._print_invoice(self.last_invoice_id, number["number"] if number else "")
@@ -603,15 +664,15 @@ class POSPage(QWidget):
             try:
                 pid = self._ret_prod.currentData()
                 if not pid:
-                    QMessageBox.warning(dlg, "تنبيه", "اختر الصنف.")
+                    msg_warn(dlg, "تنبيه", "اختر الصنف.")
                     return
                 _rid, number, amount = record_return(
                     self.con, "sale", self._ret_inv.currentData(), pid, self._ret_qty.value(),
                     reason=self._ret_reason.text(), user_id=(self.user or {}).get("id"))
             except Exception as e:
-                QMessageBox.critical(dlg, "خطأ", str(e))
+                msg_error(dlg, "خطأ", str(e))
                 return
-            QMessageBox.information(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {fmt_money(amount, self._cur())}.")
+            msg_info(dlg, "تم", f"تم تسجيل المرتجع {number} بقيمة {fmt_money(amount, self._cur())}.")
             dlg.accept()
             self.refresh()
         btn.clicked.connect(_do)

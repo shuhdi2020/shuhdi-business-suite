@@ -2,15 +2,13 @@
 """بطاقة الأصل — الأصول الثابتة (من قائمة «الأصول» في دلفي):
 إضافة/تعديل/حذف أصل مع قيمته الشرائية والحالية وموقعه."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QMessageBox, QDialog, QFormLayout,
+                               QTableWidget, QTableWidgetItem, QDialog, QFormLayout,
                                QDoubleSpinBox, QDateEdit)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_asset
 from ..config import BASE_CURRENCY, currency_decimals
 from ..database import get_setting
-from .theme import fmt_money, align_numbers, fit_table
-
-
+from .theme import fmt_money, align_numbers, fit_table, msg_error, msg_warn, msg_confirm
 class AssetDialog(QDialog):
     def __init__(self, con, asset=None, parent=None):
         super().__init__(parent)
@@ -25,7 +23,6 @@ class AssetDialog(QDialog):
         self.category = QLineEdit(asset["category"] or "" if asset else "")
         self.date = QDateEdit()
         self.date.setDisplayFormat("yyyy-MM-dd")
-        self.date.setCalendarPopup(True)
         if asset and asset["purchase_date"]:
             self.date.setDate(QDate.fromString(asset["purchase_date"], "yyyy-MM-dd"))
         else:
@@ -37,7 +34,7 @@ class AssetDialog(QDialog):
         self.location = QLineEdit(asset["location"] or "" if asset else "")
         self.note = QLineEdit(asset["note"] or "" if asset else "")
         form.addRow("اسم الأصل:", self.name)
-        form.addRow("الرمز:", self.code)
+        form.addRow("الكود:", self.code)
         form.addRow("التصنيف:", self.category)
         form.addRow("تاريخ الشراء:", self.date)
         form.addRow("قيمة الشراء:", self.buy)
@@ -47,10 +44,9 @@ class AssetDialog(QDialog):
         lay.addLayout(form)
         btn = QPushButton("حفظ"); btn.setObjectName("gold"); btn.clicked.connect(self._save)
         lay.addWidget(btn)
-
     def _save(self):
         if not self.name.text().strip():
-            QMessageBox.warning(self, "خطأ", "أدخل اسم الأصل.")
+            msg_warn(self, "خطأ", "أدخل اسم الأصل.")
             return
         try:
             if self.asset:
@@ -67,11 +63,9 @@ class AssetDialog(QDialog):
                              purchase_value=self.buy.value(), current_value=self.current.value(),
                              location=self.location.text().strip(), note=self.note.text().strip())
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر الحفظ", str(e))
+            msg_error(self, "تعذّر الحفظ", str(e))
             return
         self.accept()
-
-
 class AssetsPage(QWidget):
     def _cur(self):
         """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
@@ -79,7 +73,6 @@ class AssetsPage(QWidget):
             return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
         except Exception:
             return BASE_CURRENCY
-
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -96,16 +89,14 @@ class AssetsPage(QWidget):
         top.addWidget(self.search); top.addWidget(b_add); top.addWidget(b_edit); top.addWidget(b_del); top.addStretch()
         lay.addLayout(top)
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["الاسم", "الرمز", "التصنيف", "تاريخ الشراء", "قيمة الشراء", "القيمة الحالية", "الموقع"])
+        self.table.setHorizontalHeaderLabels(["الاسم", "الكود", "التصنيف", "تاريخ الشراء", "قيمة الشراء", "القيمة الحالية", "الموقع"])
         lay.addWidget(self.table)
         self.total_label = QLabel("إجمالي القيمة الحالية: 0.000")
         self.total_label.setObjectName("cardValue")
         lay.addWidget(self.total_label)
         self.refresh()
-
     def set_user(self, user):
         self.user = user
-
     def refresh(self):
         if self.con is None:
             return
@@ -125,31 +116,26 @@ class AssetsPage(QWidget):
         align_numbers(self.table, (4, 5))
         fit_table(self.table, 0)
         self.total_label.setText(f"إجمالي القيمة الحالية: {fmt_money(total, self._cur())}")
-
     def _selected_id(self):
         row = self.table.currentRow()
         return self.table.item(row, 0).data(Qt.UserRole) if row >= 0 else None
-
     def _add(self):
         if AssetDialog(self.con, None, self).exec() == QDialog.Accepted:
             self.refresh()
-
     def _edit(self):
         aid = self._selected_id()
         if not aid:
-            QMessageBox.warning(self, "تنبيه", "اختر أصلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر أصلاً من الجدول أولاً.")
             return
         row = self.con.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
         if AssetDialog(self.con, dict(row), self).exec() == QDialog.Accepted:
             self.refresh()
-
     def _delete(self):
         aid = self._selected_id()
         if not aid:
-            QMessageBox.warning(self, "تنبيه", "اختر أصلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر أصلاً من الجدول أولاً.")
             return
-        if QMessageBox.question(self, "تأكيد الحذف", "هل تريد حذف هذا الأصل؟",
-                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if not msg_confirm(self, "تأكيد الحذف", "هل تريد حذف هذا الأصل؟"):
             return
         self.con.execute("DELETE FROM assets WHERE id=?", (aid,))
         self.con.commit()

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """شاشة تسجيل الدخول + إجبار تغيير كلمة المرور عند must_change_password=1."""
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QMessageBox, QFormLayout)
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QFormLayout)
 from PySide6.QtCore import Qt
-from ..config import COLORS, APP_NAME_AR
+from ..config import COLORS
 from ..services import check_pw, hash_pw
-from .theme import developer_credit
+from .theme import developer_credit_compact, chain_enter, msg_warn, brand_band
 
 
 class ChangePasswordDialog(QDialog):
@@ -13,7 +13,8 @@ class ChangePasswordDialog(QDialog):
         super().__init__(parent)
         self.con, self.user = con, user
         self.setWindowTitle("تغيير كلمة المرور")
-        self.setFixedSize(380, 260)
+        self.resize(380, 280)
+        self.setMinimumSize(340, 240)  # قابلة لتغيير الحجم — لا حجم ثابت
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("يجب تغيير كلمة المرور قبل الدخول (أول دخول أو إعادة تعيين)."))
@@ -26,14 +27,16 @@ class ChangePasswordDialog(QDialog):
         btn = QPushButton("حفظ والدخول"); btn.setObjectName("gold")
         btn.clicked.connect(self._save)
         lay.addWidget(btn)
+        # Enter: الجديدة → التأكيد → الحفظ
+        chain_enter([self.new1, self.new2], final=self._save)
 
     def _save(self):
         a, b = self.new1.text(), self.new2.text()
         if len(a) < 6:
-            QMessageBox.warning(self, "خطأ", "كلمة المرور يجب أن تكون 6 أحرف على الأقل.")
+            msg_warn(self, "خطأ", "كلمة المرور يجب أن تكون 6 أحرف على الأقل.")
             return
         if a != b:
-            QMessageBox.warning(self, "خطأ", "كلمتا المرور غير متطابقتين.")
+            msg_warn(self, "خطأ", "كلمتا المرور غير متطابقتين.")
             return
         self.con.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?",
                          (hash_pw(a), self.user["id"]))
@@ -43,45 +46,66 @@ class ChangePasswordDialog(QDialog):
 
 
 class LoginDialog(QDialog):
+    """شاشة الدخول — شريط كحلي بهوية «التاجر»، عنوان واحد فقط، حقول بتسميات
+    فوقها، زر دخول كحلي، وشريط كحلي بارز في الأسفل باسم المطور والرقم.
+    بلا أي نص زائد."""
+
     def __init__(self, con, parent=None):
         super().__init__(parent)
         self.con = con
         self.user = None
         self.setWindowTitle("تسجيل الدخول")
-        self.setFixedSize(420, 480)
+        self.resize(400, 540)
+        self.setMinimumSize(360, 500)  # قابلة لتغيير الحجم — لا حجم ثابت
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
-        lay.setSpacing(12)
-        brand = QLabel(APP_NAME_AR)
-        brand.setAlignment(Qt.AlignCenter)
-        brand.setStyleSheet(f"font-size: 40px; font-weight: bold; color: {COLORS['navy']};")
-        lay.addWidget(brand)
-        lay.addWidget(developer_credit())
-        title = QLabel("تسجيل الدخول"); title.setObjectName("title"); title.setAlignment(Qt.AlignCenter)
-        lay.addWidget(title)
-        sub = QLabel("سجّل الدخول للمتابعة"); sub.setAlignment(Qt.AlignCenter)
-        lay.addWidget(sub)
-        form = QFormLayout()
-        self.username = QLineEdit(); self.username.setPlaceholderText("اسم المستخدم")
-        self.password = QLineEdit(); self.password.setEchoMode(QLineEdit.Password)
-        self.password.setPlaceholderText("كلمة المرور")
-        self.password.returnPressed.connect(self._login)
-        form.addRow("اسم المستخدم:", self.username)
-        form.addRow("كلمة المرور:", self.password)
-        lay.addLayout(form)
-        btn = QPushButton("دخول"); btn.setObjectName("gold"); btn.clicked.connect(self._login)
-        lay.addWidget(btn)
-        lay.addStretch()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        # شريط علوي كحلي: الاسم + الوصف — نفس شريط معالج الإعداد
+        lay.addWidget(brand_band())
+        # الجسم: عنوان واحد + الحقول + زر الدخول
+        body = QVBoxLayout()
+        body.setContentsMargins(28, 22, 28, 12)
+        body.setSpacing(8)
+        title = QLabel("تسجيل الدخول")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {COLORS['navy']};")
+        body.addWidget(title)
+        user_lbl = QLabel("اسم المستخدم")
+        user_lbl.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        body.addWidget(user_lbl)
+        self.username = QLineEdit()
+        self.username.setMinimumHeight(44)
+        body.addWidget(self.username)
+        pw_lbl = QLabel("كلمة المرور")
+        pw_lbl.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        body.addWidget(pw_lbl)
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.Password)
+        self.password.setMinimumHeight(44)
+        body.addWidget(self.password)
+        btn = QPushButton("دخول")
+        btn.setMinimumHeight(48)
+        btn.setStyleSheet(f"background: {COLORS['navy']}; color: white; font-size: 18px; "
+                          "font-weight: bold; border-radius: 6px;")
+        btn.clicked.connect(self._login)
+        body.addWidget(btn)
+        body.addStretch()
+        lay.addLayout(body)
+        # شريط المصمم الكحلي البارز في الأسفل — الاسم والرقم ظاهران بقوة
+        lay.addWidget(developer_credit_compact())
+        # Enter: اسم المستخدم → كلمة المرور → الدخول — بلا فأرة
+        chain_enter([self.username, self.password], final=self._login)
         self.username.setFocus()
 
     def _login(self):
         name, pw = self.username.text().strip(), self.password.text()
         if not name or not pw:
-            QMessageBox.warning(self, "خطأ", "أدخل اسم المستخدم وكلمة المرور.")
+            msg_warn(self, "خطأ", "أدخل اسم المستخدم وكلمة المرور.")
             return
         row = self.con.execute("SELECT * FROM users WHERE username=? AND active=1", (name,)).fetchone()
         if not row or not check_pw(pw, row["password_hash"]):
-            QMessageBox.warning(self, "خطأ", "اسم المستخدم أو كلمة المرور غير صحيح.")
+            msg_warn(self, "خطأ", "اسم المستخدم أو كلمة المرور غير صحيح.")
             return
         self.user = dict(row)
         if self.user.get("must_change_password"):

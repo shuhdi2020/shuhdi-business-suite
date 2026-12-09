@@ -7,23 +7,20 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCombo
                                QGridLayout, QGroupBox, QFrame, QScrollArea)
 from PySide6.QtGui import QPainter, QColor, QPen, QFont
 from PySide6.QtCore import Qt, QDate
-from ..config import COLORS, BASE_CURRENCY, currency_label
+from ..config import COLORS, BASE_CURRENCY, currency_label, currency_short, role_name
 from ..database import get_setting
 from ..services import dashboard, profit, low_stock
-from .theme import fmt_money, stat_card, align_numbers, fit_table
-
-
+from .theme import fmt_money, fmt_amount, stat_card, align_numbers, fit_table
+from .flowlayout import FlowLayout
 class SalesChart(QWidget):
     """أعمدة مبيعات مرسومة يدوياً بـ QPainter — بدون مكتبة خارجية."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.data = []  # [(label, value)]
         self.setMinimumHeight(200)
-
     def set_data(self, data):
         self.data = data or []
         self.update()
-
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -35,50 +32,53 @@ class SalesChart(QWidget):
         mx = max(v for _, v in self.data) or 1
         w, h = self.width(), self.height()
         n = len(self.data)
+        top = 24  # مساحة فوق الأعمدة لرقم القيمة — الرقم فوق العمود لا تحته أبداً
+        base_y = h - 30  # قاعدة الأعمدة (التاريخ تحتها)
+        max_bh = base_y - top
         # خطوط أفقية خفيفة للقراءة
         p.setPen(QPen(QColor(COLORS["grey"]), 1))
         for k in range(1, 4):
-            y = 10 + (h - 50) * k // 4
+            y = top + max_bh * k // 4
             p.drawLine(10, y, w - 10, y)
-        bw = max(10, (w - 20) // n - 8)
+        # عرض العمود محدود (70 كحد أقصى) والأعمدة متمركزة — يوم واحد
+        # لا يتحول لجدار كحلي يملأ الشاشة ويغطي الأرقام
+        bw = min(70, max(10, (w - 20) // n - 8))
+        total_w = n * (bw + 8) - 8
+        x0 = max(10, (w - total_w) // 2)
         bold = QFont(p.font().family(), 12, QFont.Bold)
         plain = QFont(p.font().family(), 12)
         for i, (label, value) in enumerate(self.data):
-            bh = int((h - 50) * value / mx)
-            x = 10 + i * (bw + 8)
+            bh = int(max_bh * value / mx)
+            x = x0 + i * (bw + 8)
             # أعلى عمود (أعلى مبيعات) كحلي للتمييز، والباقي أزرق مخملي
             p.setBrush(QColor(COLORS["navy"] if value == mx else COLORS["royal"]))
             p.setPen(Qt.NoPen)
-            p.drawRoundedRect(x, h - 30 - bh, bw, bh, 4, 4)
+            p.drawRoundedRect(x, base_y - bh, bw, bh, 4, 4)
             p.setPen(QPen(QColor(COLORS["navy"])))
             p.setFont(bold)
-            p.drawText(x - 4, h - 30 - bh - 4, bw + 8, 14, Qt.AlignCenter, f"{value:,.0f}")
+            p.drawText(x - 4, base_y - bh - 18, bw + 8, 16, Qt.AlignCenter, f"{value:,.0f}")
             p.setPen(QPen(QColor(COLORS["muted"])))
             p.setFont(plain)
             p.drawText(x - 4, h - 26, bw + 8, 20, Qt.AlignCenter, label)
-
-
 class SummaryPanel(QWidget):
     """لوحة ملخص اليوم: أرقام حقيقية حسب الفترة، رسم بياني، منخفض الكمية،
     آخر الفواتير. تعيش في الشاشة الرئيسية، ولها نسخة ثانية في تبويب
     «ملخص اليوم» داخل صفحة التقارير."""
-
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(12)
-
         # ملخص اليوم في صندوق أبيض
         summary = QGroupBox("ملخص اليوم")
         sbox = QVBoxLayout(summary)
         bar = QHBoxLayout()
         self.period = QComboBox(); self.period.addItems(["اليوم", "هذا الشهر", "تخصيص"])
         self.period.currentTextChanged.connect(self._on_period)
-        self.from_date = QDateEdit(QDate.currentDate()); self.from_date.setCalendarPopup(True)
+        self.from_date = QDateEdit(QDate.currentDate())
         self.from_date.setDisplayFormat("yyyy-MM-dd")
-        self.to_date = QDateEdit(QDate.currentDate()); self.to_date.setCalendarPopup(True)
+        self.to_date = QDateEdit(QDate.currentDate())
         self.to_date.setDisplayFormat("yyyy-MM-dd")
         self.from_date.setEnabled(False); self.to_date.setEnabled(False)
         btn = QPushButton("تحديث"); btn.clicked.connect(self.refresh)
@@ -87,25 +87,26 @@ class SummaryPanel(QWidget):
         bar.addWidget(QLabel("إلى:")); bar.addWidget(self.to_date)
         bar.addWidget(btn); bar.addStretch()
         sbox.addLayout(bar)
-        grid = QGridLayout()
-        grid.setSpacing(12)
+        # بطاقات الأرقام في تخطيط متدفق: 4 في الصف على الشاشة الواسعة،
+        # وتلتف لصفين أو أقل على الشاشة الضيقة — بلا قص وبلا تمرير أفقي
+        flow = FlowLayout()
+        flow.setSpacing(12)
         self.cards = {}
         for i, key in enumerate(["sales_today", "gross_profit", "net_profit", "purchases",
                                  "expenses", "cash", "customers_debt", "suppliers_due"]):
             labels = {"sales_today": "المبيعات", "gross_profit": "إجمالي الربح", "net_profit": "صافي الربح",
                       "purchases": "المشتريات", "expenses": "المصروفات", "cash": "رصيد الصندوق",
                       "customers_debt": "ديون العملاء", "suppliers_due": "مستحقات الموردين"}
-            card, val = stat_card(labels[key], "0.000")
-            self.cards[key] = val
-            grid.addWidget(card, i // 4, i % 4)
-        sbox.addLayout(grid)
+            card, val, cur_lab = stat_card(labels[key], "0.000")
+            card.setMinimumWidth(200)
+            self.cards[key] = (val, cur_lab)
+            flow.addWidget(card)
+        sbox.addLayout(flow)
         lay.addWidget(summary)
-
         chart_box = QGroupBox("مبيعات الفترة (يومياً)")
         cbox = QVBoxLayout(chart_box)
         self.chart = SalesChart(); cbox.addWidget(self.chart)
         lay.addWidget(chart_box)
-
         low_box = QGroupBox("الأصناف منخفضة الكمية")
         lbox = QVBoxLayout(low_box)
         self.low_table = QTableWidget(0, 3)
@@ -113,7 +114,6 @@ class SummaryPanel(QWidget):
         self.low_table.setMaximumHeight(170)
         lbox.addWidget(self.low_table)
         lay.addWidget(low_box)
-
         inv_box = QGroupBox("آخر الفواتير")
         ibox = QVBoxLayout(inv_box)
         self.inv_table = QTableWidget(0, 5)
@@ -122,10 +122,8 @@ class SummaryPanel(QWidget):
         ibox.addWidget(self.inv_table)
         lay.addWidget(inv_box)
         self.refresh()
-
     def set_user(self, user):
         self.user = user; self.refresh()
-
     def _on_period(self, text):
         custom = text == "تخصيص"
         self.from_date.setEnabled(custom); self.to_date.setEnabled(custom)
@@ -135,10 +133,8 @@ class SummaryPanel(QWidget):
             d = date.today()
             self.from_date.setDate(QDate(d.year, d.month, 1)); self.to_date.setDate(QDate.currentDate())
         self.refresh()
-
     def _range(self):
         return self.from_date.date().toString("yyyy-MM-dd"), self.to_date.date().toString("yyyy-MM-dd")
-
     def refresh(self):
         if self.con is None:
             return
@@ -155,8 +151,9 @@ class SummaryPanel(QWidget):
                         "purchases": COLORS["muted"], "expenses": COLORS["red"],
                         "cash": COLORS["navy"], "customers_debt": "#B7791F",
                         "suppliers_due": COLORS["red"]}
-        for key, val in self.cards.items():
-            val.setText(fmt_money(d.get(key, 0), curr))
+        for key, (val, cur_lab) in self.cards.items():
+            val.setText(fmt_amount(d.get(key, 0), curr))
+            cur_lab.setText(currency_short(curr))
             if key == "net_profit":
                 color = COLORS["green"] if (d.get(key, 0) or 0) >= 0 else COLORS["red"]
             else:
@@ -193,20 +190,16 @@ class SummaryPanel(QWidget):
         align_numbers(self.inv_table, (3, 4))
         fit_table(self.low_table, 0)
         fit_table(self.inv_table, 2)
-
-
 class DashboardPage(QWidget):
     """الشاشة الرئيسية: ملخص اليوم (مبيعات اليوم، الربح، الصندوق، منخفض
     الكمية، آخر الفواتير) في الأعلى، وزرا نقطة البيع والترجيع الكبيران
     في شريط أزرق أسفلها — بدون اسم وبدون شعار."""
-
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(12)
-
         # بطاقة المستخدم الحالية في الأعلى (مثل الأنظمة الكبيرة): الاسم والدور ظاهران بوضوح.
         self.user_card = QFrame()
         self.user_card.setStyleSheet(
@@ -224,7 +217,6 @@ class DashboardPage(QWidget):
             "font-weight: bold; border-radius: 10px; padding: 4px 12px;")
         u_lay.addWidget(self.user_role)
         lay.addWidget(self.user_card)
-
         # ملخص اليوم أولاً (قابل للتمرير)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -232,7 +224,6 @@ class DashboardPage(QWidget):
         self.summary = SummaryPanel(con, user)
         scroll.setWidget(self.summary)
         lay.addWidget(scroll, 1)
-
         # شريط أسفل الملخص: تلميح العملة + زرا البيع والترجيع
         bar = QFrame()
         bar.setStyleSheet(
@@ -261,29 +252,61 @@ class DashboardPage(QWidget):
         btns.addWidget(self.ret_btn)
         btns.addStretch()
         b_lay.addLayout(btns)
+        # أزرار سريعة لأعمال اليوم — ضغطة واحدة تفتح الشاشة المطلوبة مباشرة
+        quick = QHBoxLayout()
+        quick.addStretch()
+        for label, slot in (("شراء جديد", self._go_purchases),
+                            ("صنف جديد", self._go_new_product),
+                            ("تحصيل", self._go_collect),
+                            ("مصروف", self._go_expense)):
+            b = QPushButton(label)
+            b.setObjectName("ghost")
+            b.setMinimumSize(150, 56)
+            b.setStyleSheet("font-size: 16px; font-weight: bold;")
+            b.clicked.connect(slot)
+            quick.addWidget(b)
+        quick.addStretch()
+        b_lay.addLayout(quick)
         lay.addWidget(bar)
         self.refresh()
-
+    def _go_purchases(self):
+        win = self.window()
+        if win is not None and hasattr(win, "show_page"):
+            win.show_page("المشتريات")
+    def _go_new_product(self):
+        win = self.window()
+        if win is not None and hasattr(win, "show_page"):
+            win.show_page("بطاقة صنف")
+            page = win.pages.get("بطاقة صنف")
+            if page and hasattr(page, "_add"):
+                page._add()
+    def _go_collect(self):
+        win = self.window()
+        if win is not None and hasattr(win, "show_page"):
+            win.show_page("بطاقة عميل")
+    def _go_expense(self):
+        win = self.window()
+        if win is not None and hasattr(win, "show_page"):
+            win.show_page("الصندوق والمصروفات")
+            page = win.pages.get("الصندوق والمصروفات")
+            if page and hasattr(page, "_on_expense"):
+                page._on_expense()
     def _go_pos(self):
         win = self.window()
         if win is not None and hasattr(win, "show_page"):
             win.show_page("نقطة بيع")
-
     def _go_returns(self):
         win = self.window()
         if win is not None and hasattr(win, "_open_returns"):
             win._open_returns()
-
     def set_user(self, user):
         self.user = user
         self.summary.set_user(user)
         self._refresh_user_card()
-
     def _refresh_user_card(self):
         u = self.user or {}
         self.user_label.setText(f"المستخدم: {u.get('full_name') or u.get('username') or '—'}")
-        self.user_role.setText(f"الدور: {u.get('role') or '—'}")
-
+        self.user_role.setText(f"الدور: {role_name(u.get('role')) if u.get('role') else '—'}")
     def refresh(self):
         if self.con is None:
             return

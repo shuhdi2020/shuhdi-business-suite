@@ -20,13 +20,14 @@ from datetime import datetime
 from pathlib import Path
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
                                QStackedWidget, QStatusBar, QMenuBar,
-                               QDialog, QLabel, QPushButton, QMessageBox, QFrame,
-                               QLineEdit, QGridLayout, QListWidget, QListWidgetItem)
+                               QDialog, QLabel, QPushButton, QFrame,
+                               QLineEdit, QGridLayout, QListWidget, QListWidgetItem,
+                               QSizePolicy)
 from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QAction, QColor, QFont
-from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label, APP_NAME_AR
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QShortcut
+from ..config import COLORS, data_dir, VERSION, BASE_CURRENCY, currency_label, currency_name, APP_NAME_AR, role_name
 from ..database import get_setting
-from .theme import has_perm, load_permissions, toolbar_icon, developer_credit
+from .theme import has_perm, load_permissions, toolbar_icon, developer_credit, msg_error, msg_info
 # استيراد ثابت لكل وحدات الصفحات حتى يضمّها PyInstaller في الـ EXE
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
@@ -53,53 +54,213 @@ def _log_error(where, exc):
         pass
 
 
+def _fmt_num(value):
+    """رقم بلا أصفار زائدة: 15.0 ← «15»، و 0.5 ← «0.5»."""
+    s = f"{float(value):.10f}".rstrip("0").rstrip(".")
+    return s if s not in ("", "-") else "0"
+
+
+def _safe_eval(expr):
+    """مقيّم حسابي آمن بلا eval إطلاقاً: أرقام و + − × ÷ فقط،
+    مع أولوية × ÷ على + −. أي تعبير غير صالح يرفع استثناء."""
+    if expr.startswith("-"):
+        expr = "0" + expr
+    tokens = []
+    num = ""
+    for ch in expr:
+        if ch.isdigit() or ch == ".":
+            num += ch
+        elif ch in "+-*/":
+            if num:
+                tokens.append(float(num))
+                num = ""
+            tokens.append(ch)
+        else:
+            raise ValueError("bad char")
+    if num:
+        tokens.append(float(num))
+    if not tokens or isinstance(tokens[-1], str):
+        raise ValueError("bad expr")
+    # أولاً: × ÷
+    out = [tokens[0]]
+    i = 1
+    while i < len(tokens):
+        op, val = tokens[i], tokens[i + 1]
+        if op == "*":
+            out[-1] = out[-1] * val
+        elif op == "/":
+            if val == 0:
+                raise ZeroDivisionError("div by zero")
+            out[-1] = out[-1] / val
+        else:
+            out.append(op)
+            out.append(val)
+        i += 2
+    # ثانياً: + −
+    result = out[0]
+    i = 1
+    while i < len(out):
+        result = result + out[i + 1] if out[i] == "+" else result - out[i + 1]
+        i += 2
+    return result
+
+
 class CalculatorDialog(QDialog):
-    """آلة حاسبة مدمجة (قائمة «الحاسبة» في دلفي) — حقيقية وتعمل."""
+    """آلة حاسبة احترافية على نمط الحاسبة الحديثة: شاشة كحلية برقم كبير
+    يميناً وسطر العملية فوقه، أزرار متساوية مربعة بمحاذاة دقيقة،
+    أرقام بيضاء وعوامل زرقاء مخملية و«=» خضراء و«C» حمراء،
+    ودعم كامل للوحة المفاتيح — بلا eval إطلاقاً."""
+
+    _BTN = ("font-size: 20px; font-weight: bold; border-radius: 6px; "
+            "min-height: 56px; min-width: 0px;")
+    _DIGIT = _BTN + f"background: white; color: {COLORS['navy']}; border: 1px solid {COLORS['grey']};"
+    _OP = _BTN + f"background: {COLORS['royal']}; color: white; border: none;"
+    _EQ = _BTN + f"background: {COLORS['green']}; color: white; border: none;"
+    _CLR = _BTN + f"background: {COLORS['red']}; color: white; border: none;"
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("الحاسبة")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedSize(300, 360)
-        lay = QVBoxLayout(self)
-        self.display = QLineEdit("0")
-        self.display.setReadOnly(True)
-        self.display.setAlignment(Qt.AlignLeft)
-        self.display.setStyleSheet("font-size: 22px; font-weight: bold;")
-        lay.addWidget(self.display)
-        grid = QGridLayout()
-        keys = [("7", 0, 0), ("8", 0, 1), ("9", 0, 2), ("÷", 0, 3),
-                ("4", 1, 0), ("5", 1, 1), ("6", 1, 2), ("×", 1, 3),
-                ("1", 2, 0), ("2", 2, 1), ("3", 2, 2), ("−", 2, 3),
-                ("0", 3, 0), (".", 3, 1), ("=", 3, 2), ("+", 3, 3),
-                ("C", 4, 0)]
+        self.resize(340, 500)
+        self.setMinimumSize(300, 440)  # قابلة لتغيير الحجم — لا حجم ثابت
         self._expr = ""
-        for label, r, c in keys:
+        self._done = ""
+        self._result = False
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+        # شاشة كحلية: سطر العملية صغير ذهبي، والنتيجة كبيرة بيضاء يميناً
+        screen = QFrame()
+        screen.setStyleSheet(f"background: {COLORS['navy']}; border-radius: 8px;")
+        slay = QVBoxLayout(screen)
+        slay.setContentsMargins(14, 10, 14, 10)
+        slay.setSpacing(2)
+        self.expr_label = QLabel("")
+        self.expr_label.setAlignment(Qt.AlignRight)
+        self.expr_label.setStyleSheet(f"font-size: 14px; color: {COLORS['gold']}; "
+                                      "background: transparent;")
+        slay.addWidget(self.expr_label)
+        self.display = QLabel("0")
+        self.display.setAlignment(Qt.AlignRight)
+        self.display.setStyleSheet("font-size: 30px; font-weight: bold; color: white; "
+                                   "background: transparent;")
+        slay.addWidget(self.display)
+        lay.addWidget(screen)
+        # شبكة 4×5 بأعمدة متساوية تماماً — لا عمود يُقص ولا زر يختلف
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for c in range(4):
+            grid.setColumnStretch(c, 1)
+            grid.setColumnMinimumWidth(c, 64)  # أعمدة متساوية تماماً — لا عمود أوسع من آخر
+        for r in range(5):
+            grid.setRowStretch(r, 1)
+        keys = [("C", 0, 0, "clr"), ("⌫", 0, 1, "op"), ("%", 0, 2, "op"), ("÷", 0, 3, "op"),
+                ("7", 1, 0, "dig"), ("8", 1, 1, "dig"), ("9", 1, 2, "dig"), ("×", 1, 3, "op"),
+                ("4", 2, 0, "dig"), ("5", 2, 1, "dig"), ("6", 2, 2, "dig"), ("−", 2, 3, "op"),
+                ("1", 3, 0, "dig"), ("2", 3, 1, "dig"), ("3", 3, 2, "dig"), ("+", 3, 3, "op"),
+                ("0", 4, 0, "dig"), (".", 4, 2, "dig"), ("=", 4, 3, "eq")]
+        for label, r, c, role in keys:
             b = QPushButton(label)
-            b.setMinimumHeight(44)
-            if label == "=":
-                b.setObjectName("gold")
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            b.setMinimumWidth(64)  # حد أدنى واحد لكل الأزرار — المحاذاة الدقيقة
+            b.setFocusPolicy(Qt.NoFocus)  # لوحة المفاتيح تصل للنافذة دائماً
+            b.setStyleSheet({"dig": self._DIGIT, "op": self._OP,
+                             "eq": self._EQ, "clr": self._CLR}[role])
             b.clicked.connect(lambda _ch, t=label: self._press(t))
-            grid.addWidget(b, r, c)
+            span = 2 if label == "0" else 1
+            grid.addWidget(b, r, c, 1, span)
         lay.addLayout(grid)
+
+    def _show(self):
+        if self._result:
+            self.expr_label.setText(self._done)
+        else:
+            self.expr_label.setText(self._expr)
+        self.display.setText(self._expr if self._expr else "0")
+
+    def _current_has_dot(self):
+        i = len(self._expr)
+        while i > 0 and (self._expr[i - 1].isdigit() or self._expr[i - 1] == "."):
+            if self._expr[i - 1] == ".":
+                return True
+            i -= 1
+        return False
+
+    def _apply_percent(self):
+        i = len(self._expr)
+        while i > 0 and (self._expr[i - 1].isdigit() or self._expr[i - 1] == "."):
+            i -= 1
+        if i == len(self._expr):
+            return
+        self._expr = self._expr[:i] + _fmt_num(float(self._expr[i:]) / 100)
 
     def _press(self, key):
         if key == "C":
             self._expr = ""
-            self.display.setText("0")
+            self._done = ""
+            self._result = False
+            self._show()
+            return
+        if key == "⌫":
+            self._expr = self._expr[:-1]
+            self._result = False
+            self._show()
+            return
+        if key == "%":
+            self._apply_percent()
+            self._show()
             return
         if key == "=":
+            if not self._expr:
+                return
             try:
                 expr = self._expr.replace("÷", "/").replace("×", "*").replace("−", "-")
-                val = eval(expr, {"__builtins__": {}}, {})  # noqa: S307 — تعبير من أزرار فقط
-                self._expr = str(round(float(val), 3))
-                self.display.setText(self._expr)
+                val = _safe_eval(expr)
+                self._done = self._expr + " ="
+                self._expr = _fmt_num(round(float(val), 3))
+                self._result = True
             except Exception:
-                self.display.setText("خطأ")
                 self._expr = ""
+                self._done = ""
+                self._result = False
+                self.display.setText("خطأ")
+                self.expr_label.setText("")
+                return
+            self._show()
+            return
+        if key in "÷×−+":
+            if not self._expr:
+                return
+            if self._expr[-1] in "÷×−+":
+                self._expr = self._expr[:-1] + key  # استبدال العامل الأخير
+            else:
+                self._expr += key
+            self._result = False
+            self._show()
+            return
+        # رقم أو نقطة
+        if self._result:
+            self._expr = ""
+            self._done = ""
+            self._result = False
+        if key == "." and self._current_has_dot():
             return
         self._expr += key
-        self.display.setText(self._expr)
+        self._show()
+
+    def keyPressEvent(self, event):
+        k = event.key()
+        t = event.text()
+        if k in (Qt.Key_Return, Qt.Key_Enter):
+            self._press("=")
+        elif k == Qt.Key_Escape:
+            self._press("C")
+        elif k == Qt.Key_Backspace:
+            self._press("⌫")
+        elif t in "0123456789.+-*/%":
+            self._press({"*": "×", "/": "÷", "-": "−"}.get(t, t))
+        else:
+            super().keyPressEvent(event)
 
 
 class AboutDialog(QDialog):
@@ -110,7 +271,8 @@ class AboutDialog(QDialog):
         self.con = con
         self.setWindowTitle("حول")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedSize(420, 250)
+        self.resize(420, 250)
+        self.setMinimumSize(380, 220)  # قابلة لتغيير الحجم — لا حجم ثابت
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("التاجر — نظام تجارة ومحاسبة — يعمل دون إنترنت."))
         lay.addWidget(QLabel(f"الإصدار: {VERSION}"))
@@ -184,6 +346,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME_AR} — نظام التجارة والمحاسبة")
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1280, 800)
+        # أصغر حجم مسموح: النافذة تتصغّر بحرية حتى هذا الحد، لا أقل —
+        # وبداية التشغيل مملوءة الشاشة (من main.py).
+        self.setMinimumSize(960, 600)
 
         self._build_menu()
 
@@ -218,6 +383,8 @@ class MainWindow(QMainWindow):
             self._order.append(title)
             self.stack.addWidget(page)
 
+        # اختصارات عامة للتنقل بين الصفحات — تعمل من أي صفحة
+        self._build_shortcuts()
         # القائمة الجانبية (يمين النافذة في RTL) — تُبنى من الصفحات المتاحة فقط
         self._build_sidebar()
         outer.addWidget(self._sidebar)
@@ -228,8 +395,8 @@ class MainWindow(QMainWindow):
 
         status = QStatusBar()
         status.showMessage(
-            f"المستخدم: {user.get('full_name') or user.get('username')} — الدور: {user.get('role')} — "
-            f"العملة: {get_setting(con, 'base_currency', BASE_CURRENCY)}")
+            f"المستخدم: {user.get('full_name') or user.get('username')} — الدور: {role_name(user.get('role'))} — "
+            f"العملة: {currency_name(get_setting(con, 'base_currency', BASE_CURRENCY))}")
         self.setStatusBar(status)
         # ساعة وتاريخ حيّان في شريط الحالة (مثل الأنظمة الكبيرة)، يتحدثان كل ثانية —
         # شارة كحلية بارزة بخط أبيض عريض حتى تُرى من بعيد.
@@ -326,21 +493,36 @@ class MainWindow(QMainWindow):
             from ..config import backup_dir
             dest = backup_dir() / "backup_manual.db"
             do_backup(self.con, str(dest))
-            QMessageBox.information(self, "نسخ احتياطي", f"تم حفظ نسخة احتياطية في:\n{dest}")
+            msg_info(self, "نسخ احتياطي", f"تم حفظ نسخة احتياطية في:\n{dest}")
         except Exception as exc:
             _log_error("backup", exc)
-            QMessageBox.critical(self, "خطأ", f"تعذّر النسخ الاحتياطي: {exc}")
+            msg_error(self, "خطأ", f"تعذّر النسخ الاحتياطي: {exc}")
 
     def _check_integrity(self):
         try:
             from ..config import db_path
             from .settings import check_integrity
             ok = check_integrity(str(db_path()))
-            QMessageBox.information(self, "فحص السلامة",
+            msg_info(self, "فحص السلامة",
                                     "قاعدة البيانات سليمة." if ok else "الفحص أظهر مشكلة — راجع السجل.")
         except Exception as exc:
             _log_error("integrity", exc)
-            QMessageBox.critical(self, "خطأ", f"تعذّر الفحص: {exc}")
+            msg_error(self, "خطأ", f"تعذّر الفحص: {exc}")
+
+    def _build_shortcuts(self):
+        """اختصارات عامة للتنقل بين الصفحات (Alt+رقم) — تعمل من أي صفحة،
+        وتظهر في تلميح كل عنصر في القائمة الجانبية حتى يتعلمها المستخدم
+        من أول نظرة دون حفظ."""
+        keys = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6",
+                "Alt+7", "Alt+8", "Alt+9", "Alt+0", "Alt+U", "Alt+E"]
+        self._page_shortcuts = {}
+        for idx, title in enumerate(self._order):
+            if idx >= len(keys):
+                break
+            key = keys[idx]
+            self._page_shortcuts[title] = key
+            sc = QShortcut(QKeySequence(key), self)
+            sc.activated.connect(lambda t=title: self.show_page(t))
 
     # ---------- القائمة الجانبية (هوية «التاجر» الفاخرة) ----------
     def _build_sidebar(self):
@@ -398,7 +580,11 @@ class MainWindow(QMainWindow):
             nav.addItem(hdr)
             self._nav_map.append(None)
             for label, title, kind in visible:
-                nav.addItem(QListWidgetItem(toolbar_icon(kind, size=32), label))
+                item = QListWidgetItem(toolbar_icon(kind, size=32), label)
+                sc = self._page_shortcuts.get(title, "")
+                if sc:
+                    item.setToolTip(f"{label} — {sc}")
+                nav.addItem(item)
                 self._nav_map.append(self._order.index(title))
                 self._nav_row_for_page[self._order.index(title)] = nav.count() - 1
         nav.currentRowChanged.connect(self._on_nav_row)
@@ -406,7 +592,7 @@ class MainWindow(QMainWindow):
         self._nav_list = nav
 
         foot = QLabel(f"{self.user.get('full_name') or self.user.get('username')} — "
-                      f"{self.user.get('role')}")
+                      f"{role_name(self.user.get('role'))}")
         foot.setAlignment(Qt.AlignCenter)
         foot.setStyleSheet("font-size: 12px; color: #A9B4C4; "
                            "background: transparent; padding: 12px 8px;")

@@ -21,7 +21,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QInputDialog, QPushButton
 from PySide6.QtCore import QObject
 
 from app.database import init_db
@@ -35,19 +35,19 @@ class ScreensSmokeTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication(sys.argv)
-        # الحوارات المنبثقة (QMessageBox) تحجب التنفيذ حتى في offscreen؛
-        # تُستبدل بنسخ صامتة أثناء الاختبار فقط.
-        cls._msgbox_orig = {}
-        for name in ("information", "warning", "critical"):
-            cls._msgbox_orig[name] = getattr(QMessageBox, name)
-            setattr(QMessageBox, name, staticmethod(lambda *a, **k: None))
-        cls._msgbox_orig["question"] = QMessageBox.question
-        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+        # الحوارات المنبثقة تحجب التنفيذ حتى في offscreen؛ تُستبدل بنسخ
+        # صامتة أثناء الاختبار فقط. المساعدات العربية تبني QMessageBox
+        # وتستدعي exec، وحوارات الإدخال تستدعي QInputDialog.exec.
+        from PySide6.QtWidgets import QDialog
+        cls._msgbox_exec_orig = QMessageBox.exec
+        QMessageBox.exec = lambda self: QMessageBox.Accepted
+        cls._input_exec_orig = QInputDialog.exec
+        QInputDialog.exec = lambda self: QDialog.Accepted
 
     @classmethod
     def tearDownClass(cls):
-        for name, fn in cls._msgbox_orig.items():
-            setattr(QMessageBox, name, fn)
+        QMessageBox.exec = cls._msgbox_exec_orig
+        QInputDialog.exec = cls._input_exec_orig
 
     def setUp(self):
         self.con = init_db(":memory:")
@@ -203,18 +203,261 @@ class ScreensSmokeTestCase(unittest.TestCase):
         headers, rows, totals = page._run_report("sales", "2000-01-01", "2100-01-01")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][5], "300.00")  # الإجمالي بخانتين
-        self.assertIn("300.00 SDG", totals["إجمالي المبيعات"])
+        self.assertIn("300.00 جنيه", totals["إجمالي المبيعات"])
 
     # -- 8. الشاشة الرئيسية: ملخص اليوم فوق زري البيع والترجيع --
     def test_dashboard_shows_summary_and_buttons(self):
         from app.ui.dashboard import DashboardPage
         page = DashboardPage(self.con, dict(ADMIN))
         self.assertIsNotNone(page.summary)
-        self.assertEqual(page.summary.cards["sales_today"].text(), "0.00 SDG")
-        self.assertEqual(page.summary.cards["cash"].text(), "0.00 SDG")
-        self.assertIn("SDG", page.hint.text())
+        self.assertEqual(page.summary.cards["sales_today"][0].text(), "0.00")
+        self.assertEqual(page.summary.cards["sales_today"][1].text(), "جنيه")
+        self.assertEqual(page.summary.cards["cash"][0].text(), "0.00")
+        self.assertEqual(page.summary.cards["cash"][1].text(), "جنيه")
+        self.assertIn("الجنيه السوداني", page.hint.text())
         self.assertTrue(page.pos_btn.isEnabled())
         self.assertTrue(page.ret_btn.isEnabled())
+
+    # -- 9. نقطة البيع ذكية: الباقي للزبون عند الدفع الزائد + تحذير الدين القديم --
+    def test_pos_change_and_debt_warning(self):
+        from app.ui.pos import POSPage
+        pos = POSPage(self.con, dict(ADMIN))
+        row = self.con.execute("SELECT * FROM products WHERE id=?", (self.pid,)).fetchone()
+        pos._add_to_cart(dict(row))
+        pos._add_to_cart(dict(row))  # الإجمالي 300
+        pos.paid.setValue(500)  # دفع زائد 200
+        self.assertIn("الباقي للزبون", pos.remain_label.text())
+        self.assertIn("200.00", pos.remain_label.text())
+        pos.paid.setValue(100)  # دفع جزئي
+        self.assertIn("المتبقي", pos.remain_label.text())
+        self.assertIn("200.00", pos.remain_label.text())
+        # عميل عليه دين قديم 450: كتابة اسمه تُظهر التحذير فوراً قبل البيع
+        self.con.execute("INSERT INTO customers(name, phone, opening_balance) "
+                         "VALUES('زبون مدين', '0911111111', -450)")
+        self.con.commit()
+        pos.customer_edit.setText("زبون مدين")
+        self.assertIsNotNone(pos.customer_id)
+        self.assertFalse(pos.debt_label.isHidden())  # ظاهر (الصفحة نفسها غير معروضة في الاختبار)
+        self.assertIn("450", pos.debt_label.text())
+
+    # -- 10. المشتريات ذكية: آخر سعر شراء + المورد الأخير --
+    def test_purchases_last_price(self):
+        from app.ui.purchases import PurchasesPage
+        self.con.execute("INSERT INTO suppliers(name) VALUES('مورد اختبار')")
+        sup_id = self.con.execute("SELECT id FROM suppliers WHERE name='مورد اختبار'").fetchone()["id"]
+        s.create_purchase(self.con, sup_id, [(self.pid, 10, 120)], paid=0)
+        self.con.commit()
+        page = PurchasesPage(self.con, dict(ADMIN))
+        self.assertEqual(page._last_purchase_price(self.pid), 120)
+        self.assertEqual(page.supplier.currentData(), sup_id)  # المورد الأخير مختار تلقائياً
+
+    # -- 11. بطاقة العميل ذكية: كتابة الهاتف تملأ البطاقة والرصيد --
+    def test_customer_phone_autofill(self):
+        from app.ui.parties import PartiesPage
+        page = PartiesPage(self.con, dict(ADMIN))
+        card = page.cust_tab
+        card._add()
+        card.f_name.setText("عميل الهاتف")
+        card.f_phone.setText("0912222222")
+        card.f_opening.setValue(-300)
+        card._save()
+        self.assertEqual(card.table.rowCount(), 1)
+        card._add()  # بطاقة جديدة فارغة
+        self.assertIsNone(card.current_id)
+        card.f_phone.setText("0912222222")  # كتابة الهاتف فقط
+        self.assertIsNotNone(card.current_id)
+        self.assertEqual(card.f_name.text(), "عميل الهاتف")
+        self.assertIn("300", card.f_current.text())
+
+    # -- 12. الجرد بضغطة واحدة: زر «حفظ الجرد» --
+    def test_counts_save_button(self):
+        from app.ui.counts import CountsWidget
+        page = CountsWidget(self.con, dict(ADMIN))
+        self.assertEqual(page.approve_btn.text(), "حفظ الجرد")
+
+    # -- 13. الشاشة الرئيسية: أزرار سريعة لأعمال اليوم --
+    def test_dashboard_quick_buttons(self):
+        from app.ui.dashboard import DashboardPage
+        page = DashboardPage(self.con, dict(ADMIN))
+        labels = [b.text() for b in page.findChildren(QPushButton)]
+        for expected in ("شراء جديد", "صنف جديد", "تحصيل", "مصروف"):
+            self.assertIn(expected, labels)
+
+    # -- 14. شاشة الدخول: عنوان واحد فقط بلا جملة زائدة --
+    def test_login_no_subtitle(self):
+        from app.ui.login import LoginDialog
+        from PySide6.QtWidgets import QLabel
+        dlg = LoginDialog(self.con)
+        texts = [w.text() for w in dlg.findChildren(QLabel)]
+        self.assertNotIn("سجّل الدخول للمتابعة", texts)
+        self.assertIn("تسجيل الدخول", texts)
+        self.assertIn("التاجر", texts)
+        dlg.close()
+
+    # -- 15. نقطة البيع بعرض 1024: بلا شريط تمرير أفقي إطلاقاً --
+    def test_pos_no_horizontal_scroll_at_1024(self):
+        from app.ui.main_window import MainWindow
+        from PySide6.QtWidgets import QScrollArea
+        win = MainWindow(self.con, dict(ADMIN))
+        win.resize(1024, 768)
+        win.show_page("نقطة بيع")
+        win.show()
+        self.app.processEvents()
+        pos = win.pages["نقطة بيع"]
+        sa = pos.findChild(QScrollArea)
+        self.assertIsNotNone(sa)
+        self.assertFalse(sa.horizontalScrollBar().isVisible())
+        self.assertEqual(sa.horizontalScrollBar().maximum(), 0)
+        win.close()
+
+    # -- 16. الدخول بـ Enter: الاسم → كلمة المرور → فتح البرنامج بلا فأرة --
+    def test_login_enter_chain(self):
+        from app.ui.login import LoginDialog
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QDialog
+        dlg = LoginDialog(self.con)
+        dlg.show()
+        self.app.processEvents()
+        dlg.username.setText("admin")
+        dlg.username.setFocus()
+        QTest.keyClick(dlg.username, Qt.Key_Return)
+        self.assertTrue(dlg.password.hasFocus())
+        dlg.password.setText("admin123")
+        QTest.keyClick(dlg.password, Qt.Key_Return)
+        self.assertEqual(dlg.result(), QDialog.Accepted)
+        self.assertIsNotNone(dlg.user)
+        dlg.close()
+
+    # -- 17. نقطة البيع بـ Enter: الخصم → المدفوع → ترحيل الفاتورة --
+    def test_pos_paid_enter_triggers_confirm(self):
+        from app.ui.pos import POSPage
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        orig = POSPage._confirm
+        called = []
+        POSPage._confirm = lambda self: called.append(True)
+        try:
+            pos = POSPage(self.con, dict(ADMIN))
+            pos.show()
+            self.app.processEvents()
+            pos.discount.lineEdit().setFocus()
+            QTest.keyClick(pos.discount.lineEdit(), Qt.Key_Return)
+            self.assertIs(pos.focusWidget(), pos.paid)  # focusWidget يرجع السبين نفسه لا خانته الداخلية
+            QTest.keyClick(pos.paid.lineEdit(), Qt.Key_Return)
+            self.assertEqual(called, [True])
+            pos.close()
+        finally:
+            POSPage._confirm = orig
+
+    # -- 18. بطاقة الصنف بـ Enter: تنقّل بين الخانات وآخر خانة تحفظ --
+    def test_product_dialog_enter_chain(self):
+        from app.ui.inventory import ProductDialog
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QDialog
+        dlg = ProductDialog(self.con, None)
+        dlg.show()
+        self.app.processEvents()
+        dlg.name.setText("صنف الانتر")
+        dlg.name.setFocus()
+        QTest.keyClick(dlg.name, Qt.Key_Return)
+        self.assertIs(dlg.focusWidget(), dlg.barcode)
+        QTest.keyClick(dlg.barcode, Qt.Key_Return)
+        self.assertIs(dlg.focusWidget(), dlg.company)  # التصنيف قائمة يُتخطى
+        dlg.reorder.setFocus()
+        QTest.keyClick(dlg.reorder.lineEdit(), Qt.Key_Return)
+        self.assertEqual(dlg.result(), QDialog.Accepted)
+        row = self.con.execute("SELECT * FROM products WHERE name='صنف الانتر'").fetchone()
+        self.assertIsNotNone(row)
+        dlg.close()
+
+    # -- 19. الرسم البياني ليوم واحد: عمود ضيق في المنتصف ورقمه ظاهر فوقه --
+    def test_chart_single_day_value_not_covered(self):
+        from app.ui.dashboard import SalesChart
+        chart = SalesChart()
+        chart.resize(600, 200)
+        chart.set_data([("12-09", 2100)])
+        chart.show()
+        self.app.processEvents()
+        img = chart.grab().toImage()
+
+        def _is_dark(x, y):
+            c = img.pixelColor(x, y)
+            return c.red() < 60 and c.green() < 90 and c.blue() < 130
+
+        # منتصف الرسم: العمود الواحد ضيق (أقل من نصف العرض) لا جدار كحلي
+        y_mid = chart.height() // 2
+        dark_mid = sum(1 for x in range(10, 590) if _is_dark(x, y_mid))
+        self.assertLess(dark_mid / 580, 0.5)
+        # الشريط العلوي: رقم القيمة مرسوم فعلاً (بعض البكسلات الداكنة للنص)
+        dark_top = sum(1 for y in range(4, 22) for x in range(200, 400) if _is_dark(x, y))
+        self.assertGreater(dark_top, 0)
+        chart.close()
+
+    # -- 20. الملاءمة: كل الصفحات الـ12 تظهر كاملة بعرض 1024 بلا قص أفقي --
+    def test_all_pages_fit_at_1024(self):
+        from app.ui.main_window import MainWindow
+        from PySide6.QtWidgets import QScrollArea
+        win = MainWindow(self.con, dict(ADMIN))
+        win.resize(1024, 768)
+        win.show()
+        self.app.processEvents()
+        titles = ["الشاشة الرئيسية", "نقطة بيع", "المشتريات", "بطاقة صنف", "بطاقة عميل",
+                  "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
+                  "المستخدمون والصلاحيات", "الإعدادات"]
+        for title in titles:
+            win.show_page(title)
+            self.app.processEvents()
+            page = win.pages[title]
+            for sa in page.findChildren(QScrollArea):
+                self.assertEqual(sa.horizontalScrollBar().maximum(), 0, title)
+            self.assertLessEqual(page.minimumSizeHint().width(), win.stack.width(), title)
+        win.close()
+
+    # -- 21. الحاسبة احترافية: حساب صحيح بلا eval، وأزرار متساوية بلا قص --
+    def test_calculator_professional(self):
+        from app.ui.main_window import CalculatorDialog
+        from PySide6.QtWidgets import QPushButton
+        dlg = CalculatorDialog()
+        for key in "12+3":
+            dlg._press(key)
+        dlg._press("=")
+        self.assertEqual(dlg.display.text(), "15")
+        self.assertEqual(dlg.expr_label.text(), "12+3 =")
+        dlg._press("C")
+        for key in "2+3×4":
+            dlg._press(key)
+        dlg._press("=")
+        self.assertEqual(dlg.display.text(), "14")  # الأولوية: الضرب قبل الجمع
+        dlg._press("C")
+        for key in "5÷0":
+            dlg._press(key)
+        dlg._press("=")
+        self.assertEqual(dlg.display.text(), "خطأ")
+        dlg._press("C")
+        for key in "50":
+            dlg._press(key)
+        dlg._press("%")
+        self.assertEqual(dlg.display.text(), "0.5")
+        dlg._press("⌫")
+        dlg._press("⌫")
+        self.assertEqual(dlg.display.text(), "0")
+        # لوحة المفاتيح: كتابة 7 ثم Enter تحسب
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        dlg._press("C")
+        dlg.show()
+        self.app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_7)
+        QTest.keyClick(dlg, Qt.Key_Plus)
+        QTest.keyClick(dlg, Qt.Key_3)
+        QTest.keyClick(dlg, Qt.Key_Return)
+        self.assertEqual(dlg.display.text(), "10")
+        # كل الأزرار (عدا الصفر الممتد) بنفس العرض — محاذاة دقيقة
+        widths = {b.width() for b in dlg.findChildren(QPushButton) if b.text() != "0"}
+        self.assertEqual(len(widths), 1)
+        dlg.close()
 
     # -- 6. لا نص «قيد التطوير» ولا اسم/شعار في الواجهات --
     def test_no_placeholder_text_or_brand_in_ui(self):

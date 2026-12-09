@@ -3,14 +3,14 @@
 الشركة، عدد القطع في العبوة، نكهات لكل نكهة باركودها، وطباعة باركود.
 التنبيه بالألوان: الكمية عند حد الطلب أو تحته بالأحمر، والقريبة منه بالكهرماني."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
+                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
                                QDialog, QFormLayout, QHeaderView, QScrollArea)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from ..services import create_product, update_product, add_flavor, list_flavors, delete_flavor
 from ..config import BASE_CURRENCY, currency_decimals, COLORS
 from ..database import get_setting
-from .theme import fmt_money, section_label, align_numbers, fit_table
+from .theme import fmt_money, section_label, align_numbers, fit_table, chain_enter, input_text, msg_error, msg_warn
 from .barcode import barcode_label_html
 from .printing import print_html
 
@@ -160,6 +160,12 @@ class ProductDialog(QDialog):
         except Exception:
             avail_h = 800
         self.resize(560, max(420, min(720, avail_h - 60)))
+        # Enter ينقّل بين الخانات وآخر خانة تحفظ — بلا فأرة (التصنيف قائمة، يُتخطى)
+        chain_enter([self.name, self.barcode, self.company, self.unit, self.buy, self.sell,
+                     self.dozen, self.pack, self.pack_qty, self.wholesale, self.qty, self.reorder],
+                    final=self._save)
+        if product:
+            chain_enter([self.flav_name, self.flav_code], final=self._add_flavor)
 
     def _set_auto(self, box, value):
         """يضبط قيمة مشتقة برمجياً دون اعتبارها تعديلاً يدوياً من المستخدم."""
@@ -203,12 +209,12 @@ class ProductDialog(QDialog):
         name = self.flav_name.text().strip()
         code = self.flav_code.text().strip()
         if not name:
-            QMessageBox.warning(self, "تنبيه", "اكتب اسم النكهة أولاً.")
+            msg_warn(self, "تنبيه", "اكتب اسم النكهة أولاً.")
             return
         try:
             add_flavor(self.con, self.product["id"], name, code or None)
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر الإضافة", str(e))
+            msg_error(self, "تعذّر الإضافة", str(e))
             return
         self.flav_name.clear()
         self.flav_code.clear()
@@ -217,7 +223,7 @@ class ProductDialog(QDialog):
     def _del_flavor(self):
         row = self.flav_table.currentRow()
         if row < 0:
-            QMessageBox.warning(self, "تنبيه", "اختر نكهة من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر نكهة من الجدول أولاً.")
             return
         delete_flavor(self.con, self.flav_table.item(row, 0).data(Qt.UserRole))
         self._refresh_flavors()
@@ -225,17 +231,17 @@ class ProductDialog(QDialog):
     def _print_barcode(self):
         code = self.barcode.text().strip()
         if not code:
-            QMessageBox.warning(self, "تنبيه", "اكتب الباركود أولاً.")
+            msg_warn(self, "تنبيه", "اكتب الباركود أولاً.")
             return
         try:
             cur = self._cur()
             html = barcode_label_html(
                 self.name.text().strip() or "صنف",
                 code,
-                f"سعر البيع: {fmt_money(self.sell.value(), cur)} {cur}")
+                f"سعر البيع: {fmt_money(self.sell.value(), cur)}")
             print_html(self, html, size="thermal")
         except Exception as e:
-            QMessageBox.critical(self, "تعذّرت الطباعة", str(e))
+            msg_error(self, "تعذّرت الطباعة", str(e))
 
     def _cur(self):
         try:
@@ -261,7 +267,7 @@ class ProductDialog(QDialog):
 
     def _save(self):
         if not self.name.text().strip():
-            QMessageBox.warning(self, "خطأ", "أدخل اسم الصنف.")
+            msg_warn(self, "خطأ", "أدخل اسم الصنف.")
             return
         try:
             if self.product:
@@ -269,7 +275,7 @@ class ProductDialog(QDialog):
             else:
                 create_product(self.con, qty=self.qty.value(), **self._fields())
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر الحفظ", str(e))
+            msg_error(self, "تعذّر الحفظ", str(e))
             return
         self.accept()
 
@@ -387,29 +393,41 @@ class InventoryPage(QWidget):
             return None
         return self.table.item(row, 0).data(Qt.UserRole)
 
+    def _open_card(self, row=None):
+        """بطاقة الصنف حوار غير مشروط: يبقى مفتوحاً ويمكن التنقل لباقي
+        الشاشات أثناءه؛ إن كانت بطاقة مفتوحة تُغلق وتُفتح المطلوبة بدل نسخة ثانية."""
+        if getattr(self, "_card_dlg", None) is not None:
+            try:
+                self._card_dlg.close()
+            except RuntimeError:
+                pass
+            self._card_dlg = None
+        dlg = ProductDialog(self.con, row, self)
+        self._card_dlg = dlg
+        dlg.finished.connect(lambda _r: self.refresh())
+        dlg.finished.connect(lambda _r: setattr(self, "_card_dlg", None))
+        dlg.show()
+
     def _add(self):
-        if ProductDialog(self.con, None, self).exec() == QDialog.Accepted:
-            self.refresh()
+        self._open_card(None)
 
     def _edit(self):
         pid = self._selected_id()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر صنفاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر صنفاً من الجدول أولاً.")
             return
         row = self.con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
-        if ProductDialog(self.con, dict(row), self).exec() == QDialog.Accepted:
-            self.refresh()
+        self._open_card(dict(row))
 
     def _add_category(self):
-        from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getText(self, "إضافة تصنيف", "اسم التصنيف:")
+        name, ok = input_text(self, "إضافة تصنيف", "اسم التصنيف:")
         if ok and name.strip():
             try:
                 self.con.execute("INSERT INTO categories(name) VALUES(?)", (name.strip(),))
                 self.con.commit()
                 self.refresh()
             except Exception as e:
-                QMessageBox.critical(self, "خطأ", str(e))
+                msg_error(self, "خطأ", str(e))
 
     def _show_movements(self):
         pid = self._selected_id()

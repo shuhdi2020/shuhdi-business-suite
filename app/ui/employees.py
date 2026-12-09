@@ -2,15 +2,13 @@
 """بطاقة الموظف — الموظفون (من قائمة «الموظفين» في دلفي):
 إضافة/تعديل/حذف موظف مع وظيفته وراتبه وتاريخ التعيين."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QMessageBox, QDialog, QFormLayout,
+                               QTableWidget, QTableWidgetItem, QDialog, QFormLayout,
                                QDoubleSpinBox, QDateEdit, QCheckBox)
 from PySide6.QtCore import Qt, QDate
 from ..services import create_employee
 from ..config import BASE_CURRENCY, currency_decimals
 from ..database import get_setting
-from .theme import fmt_money, align_numbers, fit_table
-
-
+from .theme import fmt_money, align_numbers, fit_table, msg_error, msg_warn, msg_confirm
 class EmployeeDialog(QDialog):
     def __init__(self, con, employee=None, parent=None):
         super().__init__(parent)
@@ -27,7 +25,6 @@ class EmployeeDialog(QDialog):
         self.salary.setValue(employee["salary"] if employee else 0)
         self.hire = QDateEdit()
         self.hire.setDisplayFormat("yyyy-MM-dd")
-        self.hire.setCalendarPopup(True)
         if employee and employee["hire_date"]:
             self.hire.setDate(QDate.fromString(employee["hire_date"], "yyyy-MM-dd"))
         else:
@@ -45,10 +42,9 @@ class EmployeeDialog(QDialog):
         lay.addLayout(form)
         btn = QPushButton("حفظ"); btn.setObjectName("gold"); btn.clicked.connect(self._save)
         lay.addWidget(btn)
-
     def _save(self):
         if not self.name.text().strip():
-            QMessageBox.warning(self, "خطأ", "أدخل اسم الموظف.")
+            msg_warn(self, "خطأ", "أدخل اسم الموظف.")
             return
         try:
             if self.employee:
@@ -67,11 +63,9 @@ class EmployeeDialog(QDialog):
                     self.con.execute("UPDATE employees SET active=0 WHERE id=?", (eid,))
                     self.con.commit()
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر الحفظ", str(e))
+            msg_error(self, "تعذّر الحفظ", str(e))
             return
         self.accept()
-
-
 class EmployeesPage(QWidget):
     def _cur(self):
         """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
@@ -79,7 +73,6 @@ class EmployeesPage(QWidget):
             return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
         except Exception:
             return BASE_CURRENCY
-
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -102,10 +95,8 @@ class EmployeesPage(QWidget):
         self.total_label.setObjectName("cardValue")
         lay.addWidget(self.total_label)
         self.refresh()
-
     def set_user(self, user):
         self.user = user
-
     def refresh(self):
         if self.con is None:
             return
@@ -126,31 +117,26 @@ class EmployeesPage(QWidget):
         align_numbers(self.table, (3,))
         fit_table(self.table, 0)
         self.total_label.setText(f"إجمالي رواتب النشطين: {fmt_money(total, self._cur())}")
-
     def _selected_id(self):
         row = self.table.currentRow()
         return self.table.item(row, 0).data(Qt.UserRole) if row >= 0 else None
-
     def _add(self):
         if EmployeeDialog(self.con, None, self).exec() == QDialog.Accepted:
             self.refresh()
-
     def _edit(self):
         eid = self._selected_id()
         if not eid:
-            QMessageBox.warning(self, "تنبيه", "اختر موظفاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر موظفاً من الجدول أولاً.")
             return
         row = self.con.execute("SELECT * FROM employees WHERE id=?", (eid,)).fetchone()
         if EmployeeDialog(self.con, dict(row), self).exec() == QDialog.Accepted:
             self.refresh()
-
     def _delete(self):
         eid = self._selected_id()
         if not eid:
-            QMessageBox.warning(self, "تنبيه", "اختر موظفاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر موظفاً من الجدول أولاً.")
             return
-        if QMessageBox.question(self, "تأكيد الحذف", "هل تريد حذف هذا الموظف؟",
-                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if not msg_confirm(self, "تأكيد الحذف", "هل تريد حذف هذا الموظف؟"):
             return
         self.con.execute("DELETE FROM employees WHERE id=?", (eid,))
         self.con.commit()

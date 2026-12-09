@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """السمة الموحدة والصلاحيات والتنسيقات المشتركة."""
 import json
-from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals
+from ..config import COLORS, FONT_FAMILY, BASE_CURRENCY, currency_decimals, currency_short
 
 
 def _perm_list(user):
@@ -51,17 +51,17 @@ def has_perm(user, perm):
 
 
 def fmt_money(value, currency=BASE_CURRENCY):
-    """مبلغ منسق مع رمز العملة؛ عدد الخانات العشرية يتبع العملة
-    (SDG بخانتين، LYD بثلاث، وباقي العملات بخانتين)."""
+    """مبلغ منسق مع اسم العملة العربي القصير؛ عدد الخانات العشرية يتبع العملة
+    (جنيه بخانتين، دينار ليبي بثلاث، وباقي العملات بخانتين)."""
     try:
         dec = currency_decimals(currency)
-        return f"{float(value or 0):,.{dec}f} {currency}"
+        return f"{float(value or 0):,.{dec}f} {currency_short(currency)}"
     except Exception:
-        return f"0.00 {currency}"
+        return f"0.00 {currency_short(currency)}"
 
 
 def fmt_amount(value, currency=BASE_CURRENCY):
-    """مبلغ منسق بلا رمز عملة؛ عدد الخانات يتبع العملة (لعرض الأرقام في الجداول)."""
+    """مبلغ منسق بلا كود عملة؛ عدد الخانات يتبع العملة (لعرض الأرقام في الجداول)."""
     try:
         dec = currency_decimals(currency)
         return f"{float(value or 0):,.{dec}f}"
@@ -80,10 +80,30 @@ def fmt_qty(value):
 def apply_theme(app):
     """ستايل Qt موحد بهوية «التاجر» الفاخرة: كحلي ليلي + أزرق مخملي + شمبانيا،
     خلفية عاجية دافئة، خط Segoe UI (مع بدائل عربية حديثة إن وُجدت)،
-    تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير)."""
+    تنبيهات بالألوان (أحمر خطر / أخضر نجاح / كهرماني تحذير).
+    مسافات مريحة في كل الشاشات: تباعد افتراضي واسع بين العناصر (14 عمودياً
+    و16 أفقياً) وخلايا جدول واسعة بنظام أعمدة وصفوف واضح كالإكسل — الكود
+    والصنف وباقي الأعمدة مفصولة بمساحة كافية فلا تتداخل القراءة."""
+    from PySide6.QtCore import QLocale
+    # الأرقام إنجليزية دائماً (0-9) في كل حقول الأرقام والتواريخ — حتى لو
+    # لغة ويندوز عربية، لأن اللغة العربية في Qt ترسم الأرقام هندية.
+    QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
+    from PySide6.QtWidgets import QProxyStyle, QStyle
+
+    class _RoomyStyle(QProxyStyle):
+        """تباعد افتراضي مريح لكل التخطيطات التي لم تحدد تباعدها بنفسها."""
+
+        def pixelMetric(self, metric, option=None, widget=None):
+            if metric == QStyle.PM_LayoutVerticalSpacing:
+                return 14
+            if metric == QStyle.PM_LayoutHorizontalSpacing:
+                return 16
+            return super().pixelMetric(metric, option, widget)
+
+    app.setStyle(_RoomyStyle())
     c = COLORS
     app.setStyleSheet(f"""
-    QWidget {{ font-family: "{FONT_FAMILY}", "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Tahoma", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
+    QWidget {{ font-family: "{FONT_FAMILY}", "Tahoma", "Arial", sans-serif; font-size: 15px; color: {c['text']}; background: {c['light_grey']}; }}
     QLabel {{ background: transparent; }}
     QMainWindow, QDialog, QWizard {{ background: {c['light_grey']}; }}
     QMainWindow::separator {{ background: {c['grey']}; width: 2px; height: 2px; }}
@@ -114,13 +134,15 @@ def apply_theme(app):
     QPushButton#ghost {{ background: white; color: {c['royal_dark']}; border: 1px solid {c['royal']}; }}
     QPushButton#ghost:hover {{ background: {c['select_blue']}; }}
     QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit, QTextEdit {{
-        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 32px; }}
+        background: white; border: 1px solid #9AA7B4; border-radius: 2px; padding: 6px 8px; min-height: 38px;
+        font-family: "Segoe UI", "Tahoma", "Arial", sans-serif; font-size: 17px; }}
     QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border: 2px solid {c['royal']}; }}
     QLineEdit:read-only {{ background: {c['light_grey']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
     QTableWidget {{ background: white; border: 1px solid #9AA7B4; gridline-color: {c['grey']}; selection-background-color: {c['select_blue']}; selection-color: {c['text']}; alternate-background-color: #FBF8F3; }}
+    QTableWidget::item {{ padding: 10px 12px; }}
     QTableWidget::item:selected {{ background: {c['select_blue']}; color: {c['text']}; }}
-    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 7px 6px; border: none; font-weight: bold; font-size: 15px; }}
+    QHeaderView::section {{ background: {c['header_blue']}; color: white; padding: 10px 8px; border: none; font-weight: bold; font-size: 15px; }}
     QHeaderView::section:horizontal {{ border-left: 1px solid {c['royal_dark']}; }}
     QLabel#title {{ font-size: 22px; font-weight: bold; color: {c['navy']}; }}
     QLabel#section {{ font-size: 16px; font-weight: bold; color: {c['royal_dark']}; padding: 4px 0px 2px 0px; }}
@@ -131,7 +153,7 @@ def apply_theme(app):
     QGroupBox {{ background: white; border: 1px solid {c['grey']}; border-radius: 8px; margin-top: 12px; font-size: 16px; font-weight: bold; color: {c['royal_dark']}; }}
     QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top right; padding: 4px 12px; color: {c['royal_dark']}; }}
     QListWidget {{ background: white; color: {c['text']}; border: 1px solid #9AA7B4; }}
-    QListWidget::item {{ padding: 10px 12px; color: {c['text']}; border-bottom: 1px solid {c['light_grey']}; }}
+    QListWidget::item {{ padding: 12px 14px; color: {c['text']}; border-bottom: 1px solid {c['light_grey']}; }}
     QListWidget::item:selected {{ background: {c['royal']}; color: white; font-weight: bold; }}
     QListWidget::item:hover {{ background: {c['select_blue']}; }}
     QTabWidget::pane {{ border: 1px solid #9AA7B4; background: white; }}
@@ -144,19 +166,29 @@ def apply_theme(app):
 
 
 def stat_card(title, value, subtitle=""):
-    """بطاقة إحصائية جاهزة للوحة التحكم."""
-    from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel
+    """بطاقة إحصائية جاهزة للوحة التحكم: الرقم كبير بلا التفاف، واسم العملة
+    تسمية صغيرة بجانبه — فلا ينكسر المبلغ على سطرين أبداً مهما كَبُر."""
+    from PySide6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel
+    from PySide6.QtCore import Qt
     frame = QFrame()
     frame.setObjectName("card")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(14, 10, 14, 12)
     lay.setSpacing(2)
     lab = QLabel(title); lab.setObjectName("cardLabel")
+    row = QHBoxLayout()
+    row.setSpacing(6)
     val = QLabel(value); val.setObjectName("cardValue")
-    lay.addWidget(lab); lay.addWidget(val)
+    val.setWordWrap(False)
+    cur = QLabel(""); cur.setObjectName("cardLabel")
+    cur.setAlignment(Qt.AlignBottom)
+    row.addWidget(val)
+    row.addWidget(cur)
+    row.addStretch()
+    lay.addWidget(lab); lay.addLayout(row)
     if subtitle:
         sub = QLabel(subtitle); sub.setObjectName("cardLabel"); lay.addWidget(sub)
-    return frame, val
+    return frame, val, cur
 
 
 def section_label(text):
@@ -179,11 +211,13 @@ def align_numbers(table, cols):
 
 def fit_table(table, stretch_col=None):
     """يضبط عرض الأعمدة على المحتوى، ويمدّ عمود الاسم/البيان (الأعرض، أو المحدد)
-    ليملأ عرض الجدول — كما في جداول الفيديو التي تملأ النافذة."""
+    ليملأ عرض الجدول — كما في جداول الفيديو التي تملأ النافذة.
+    صفوف عالية (44px) بنظام الإكسل: مساحة كافية بين بند وآخر فلا تتداخل القراءة."""
     from PySide6.QtWidgets import QHeaderView
     n = table.columnCount()
     if n == 0:
         return
+    table.verticalHeader().setDefaultSectionSize(44)
     table.resizeColumnsToContents()
     if stretch_col is None:
         stretch_col = max(range(n), key=lambda c: table.columnWidth(c))
@@ -193,8 +227,8 @@ def fit_table(table, stretch_col=None):
             c, QHeaderView.Stretch if c == stretch_col else QHeaderView.Interactive)
 
 
-def tidy_page(page, hmargin=10, vmargin=8, spacing=8):
-    """هوامش وتباعد موحدة لصفحة: 10px يمين/يسار، 8px أعلى/أسفل، 8px بين العناصر."""
+def tidy_page(page, hmargin=12, vmargin=10, spacing=12):
+    """هوامش وتباعد مريحة لصفحة: 12px يمين/يسار، 10px أعلى/أسفل، 12px بين العناصر."""
     lay = page.layout()
     if lay is not None:
         lay.setContentsMargins(hmargin, vmargin, hmargin, vmargin)
@@ -217,7 +251,7 @@ _ICON_COLORS = {
 
 
 def _draw_glyph(p, kind, r, c):
-    """يرسم رمزاً واحداً داخل المستطيل r بلون أساسي c (مع درجة أفتح/أغمق للتفاصيل)."""
+    """يرسم أيقونة واحدة داخل المستطيل r بلون أساسي c (مع درجة أفتح/أغمق للتفاصيل)."""
     from PySide6.QtGui import QPen, QPolygon, QColor
     from PySide6.QtCore import QPoint, QRectF, Qt
     cd = QColor(c); cd = cd.darker(130)
@@ -388,20 +422,6 @@ def _draw_glyph(p, kind, r, c):
     elif kind == "close":
         line(x + 8, y + 8, x + w - 8, y + h - 8, c, 5)
         line(x + w - 8, y + 8, x + 8, y + h - 8, c, 5)
-    elif kind == "whatsapp":
-        # فقاعة واتساب خضراء + سماعة بيضاء (قوس سميك + طرفان)
-        import math
-        ell(x + 1, y + 1, w - 2, h - 2, "#25D366")
-        r = min(w, h) * 0.30
-        p.setPen(QPen(QColor("white"), max(3, int(min(w, h) * 0.14)), Qt.SolidLine, Qt.RoundCap))
-        p.setBrush(Qt.NoBrush)
-        p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 135 * 16, 180 * 16)
-        p.setPen(Qt.NoPen)
-        d = max(4, int(min(w, h) * 0.14))
-        for ang in (135, 315):
-            ex = cx + r * math.cos(math.radians(ang))
-            ey = cy - r * math.sin(math.radians(ang))
-            ell(ex - d / 2, ey - d / 2, d, d, "white")
     else:
         ell(x + 6, y + 6, w - 12, h - 12, c)
 
@@ -422,36 +442,186 @@ def toolbar_icon(kind, color=None, size=40):
 
 
 SUPPORT_PHONE = "0928251520"
-SUPPORT_WHATSAPP = "https://wa.me/249928251520"
+
+# خط فني عريض لاسم المطور: خط عربي تقليدي أنيق (موجود في ويندوز العربي)
+# مع بدائل آمنة إن لم يوجد — يبقى الاسم بارزاً وجميلاً في كل الأحوال.
+ART_FONT = '"Traditional Arabic", "Segoe UI", "Tahoma", "Arial", sans-serif'
 
 
-def developer_credit():
-    """بيانات المصمم: سطر الاسم + صف واتساب الدعم (أيقونة + رقم رابط يفتح واتساب)."""
-    from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
-    from PySide6.QtCore import Qt, QSize
-    box = QWidget()
-    v = QVBoxLayout(box)
-    v.setContentsMargins(0, 0, 0, 0)
-    v.setSpacing(4)
-    name = QLabel("تطوير وتصميم: شُهدي حيدر")
-    name.setAlignment(Qt.AlignCenter)
-    name.setStyleSheet(f"font-size: 13px; color: {COLORS['muted']};")
-    v.addWidget(name)
+def _gold_divider():
+    """زخرفة ذهبية: خط — ◆ — خط، تفصل اسم المطور وتبرزه بشكل فني."""
+    from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QFrame
+    from PySide6.QtCore import Qt
     row = QWidget()
     h = QHBoxLayout(row)
     h.setContentsMargins(0, 0, 0, 0)
-    h.setSpacing(6)
+    h.setSpacing(8)
     h.setAlignment(Qt.AlignCenter)
-    icon = QLabel()
-    icon.setPixmap(toolbar_icon("whatsapp", size=22).pixmap(QSize(22, 22)))
-    h.addWidget(icon)
-    text = QLabel(f'الدعم الفني عبر واتساب: <a href="{SUPPORT_WHATSAPP}" '
-                  f'style="color:#1E9E6A; font-weight:bold;">{SUPPORT_PHONE}</a>')
-    text.setOpenExternalLinks(True)
-    text.setStyleSheet(f"font-size: 14px; color: {COLORS['muted']};")
-    h.addWidget(text)
-    v.addWidget(row)
+    for _ in range(2):
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFixedWidth(56)
+        line.setStyleSheet(f"color: {COLORS['gold']}; background: {COLORS['gold']}; "
+                           "border: none; height: 2px;")
+        h.addWidget(line)
+        if _ == 0:
+            gem = QLabel("◆")
+            gem.setStyleSheet(f"font-size: 11px; color: {COLORS['gold']};")
+            h.addWidget(gem)
+    return row
+
+
+def _artistic(label, spacing=106):
+    """تباعد حروف خفيف يعطي الاسم نفساً فنياً دون فكّ اتصال الحروف العربية."""
+    from PySide6.QtGui import QFont
+    f = label.font()
+    f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, spacing)
+    label.setFont(f)
+
+
+def developer_credit():
+    """بيانات المصمم — بارزة وجميلة بلا رابط واتساب وبلا لون باهت:
+    اسم ذهبي-كحلي بخط فني عريض، والرقم ظاهر كنص عادي."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
+    from PySide6.QtCore import Qt
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 6, 0, 0)
+    v.setSpacing(6)
+    v.addWidget(_gold_divider())
+    name = QLabel("تطوير وتصميم: شُهدي حيدر")
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet(f"font-family: {ART_FONT}; font-size: 17px; font-weight: bold; "
+                       f"color: {COLORS['navy']};")
+    _artistic(name)
+    v.addWidget(name)
+    phone = QLabel(f"الدعم الفني: {SUPPORT_PHONE}")
+    phone.setAlignment(Qt.AlignCenter)
+    phone.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['royal']};")
+    v.addWidget(phone)
     return box
+
+
+def chain_enter(fields, final=None):
+    """سلسلة Enter للسرعة: كل خانة تنقل للتي بعدها عند الضغط على Enter،
+    وآخر خانة تنفذ final (مثلاً زر الحفظ). تعمل مع QLineEdit ومع
+    QSpinBox/QDoubleSpinBox (عبر مرشح Enter — إشارة returnPressed الداخلية
+    للسبين تنطلق مرتين لنفس الضغطة، فالمرشح يضمن التنفيذ مرة واحدة فقط).
+    الخانات التي بلا إشارة Enter (قوائم غير قابلة للكتابة) تُتخطى
+    في السلسلة — الوصول إليها بالتاب أو الفأرة كالمعتاد."""
+    from PySide6.QtCore import QEvent, QObject, Qt
+
+    class _EnterFilter(QObject):
+        """يلتقط Enter مرة واحدة بالضبط من خانة سبين، ويثبّت الرقم المكتوب
+        قبل تنفيذ الإجراء."""
+
+        def __init__(self, spin, action):
+            super().__init__(spin.lineEdit())
+            self._spin = spin
+            self._action = action
+            spin.lineEdit().installEventFilter(self)
+
+        def eventFilter(self, obj, event):
+            if (event.type() == QEvent.KeyPress
+                    and event.key() in (Qt.Key_Return, Qt.Key_Enter)):
+                if hasattr(self._spin, "interpretText"):
+                    self._spin.interpretText()
+                self._action()
+            return False
+
+    for i, w in enumerate(fields):
+        if w is None:
+            continue
+        if i + 1 < len(fields):
+            nxt = fields[i + 1]
+            if nxt is None:
+                continue
+            action = lambda _n=nxt: _n.setFocus()
+        elif final is not None:
+            action = final
+        else:
+            continue
+        if hasattr(w, "interpretText"):
+            _EnterFilter(w, action)
+        elif hasattr(w, "returnPressed"):
+            w.returnPressed.connect(action)
+
+
+def brand_band():
+    """شريط العلامة الكحلي — «التاجر» أبيض عريض بتباعد فني + الوصف
+    الذهبي العريض + زخرفة ذهبية. نفس الشريط في شاشة الدخول ومعالج
+    الإعداد — جمال واحد لا يقلّ في أي شاشة."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame
+    from PySide6.QtCore import Qt
+    band = QFrame()
+    band.setStyleSheet(f"background: {COLORS['navy']};")
+    v = QVBoxLayout(band)
+    v.setContentsMargins(12, 20, 12, 16)
+    v.setSpacing(2)
+    brand = QLabel("التاجر")
+    brand.setAlignment(Qt.AlignCenter)
+    brand.setStyleSheet("font-size: 34px; font-weight: bold; color: white; "
+                        "background: transparent;")
+    _artistic(brand, spacing=108)
+    v.addWidget(brand)
+    tag = QLabel("نظام التجارة والمحاسبة")
+    tag.setAlignment(Qt.AlignCenter)
+    tag.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['gold']}; "
+                      "background: transparent;")
+    v.addWidget(tag)
+    v.addWidget(_gold_divider())
+    return band
+
+
+def developer_credit_footer():
+    """تذييل مدمج بخلفية عاجية لصفحات معالج الإعداد — زخرفة ذهبية +
+    اسم المطور كحلي بخط فني عريض + الرقم أزرق مخملي عريض، بلا رابط
+    وبلا أيقونة، بحجم مناسب لا يطغى على الصفحة."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
+    from PySide6.QtCore import Qt
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 8, 0, 0)
+    v.setSpacing(4)
+    v.addWidget(_gold_divider())
+    name = QLabel("تطوير وتصميم: شُهدي حيدر")
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet(f"font-family: {ART_FONT}; font-size: 15px; font-weight: bold; "
+                       f"color: {COLORS['navy']};")
+    _artistic(name)
+    v.addWidget(name)
+    phone = QLabel(f"الدعم الفني: {SUPPORT_PHONE}")
+    phone.setAlignment(Qt.AlignCenter)
+    phone.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {COLORS['royal']};")
+    v.addWidget(phone)
+    return box
+
+
+def developer_credit_compact():
+    """شريط كحلي بارز في أسفل شاشة الدخول: زخرفة ذهبية + اسم المطور ذهبي
+    بخط فني عريض + الرقم أبيض عريض — ظاهر كنص عادي بلا رابط واتساب
+    وبلا أيقونة وبلا لون رمادي باهت. بحجم مناسب لا يطغى على الشاشة:
+    محكم ومنسق ومحاذٍ بلطف."""
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame
+    from PySide6.QtCore import Qt
+    band = QFrame()
+    band.setStyleSheet(f"background: {COLORS['navy']};")
+    v = QVBoxLayout(band)
+    v.setContentsMargins(12, 10, 12, 12)
+    v.setSpacing(4)
+    v.addWidget(_gold_divider())
+    name = QLabel("تطوير وتصميم: شُهدي حيدر")
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet(f"font-family: {ART_FONT}; font-size: 16px; font-weight: bold; "
+                       f"color: {COLORS['gold']}; background: transparent;")
+    _artistic(name)
+    v.addWidget(name)
+    phone = QLabel(f"الدعم الفني: {SUPPORT_PHONE}")
+    phone.setAlignment(Qt.AlignCenter)
+    phone.setStyleSheet("font-size: 14px; font-weight: bold; color: white; "
+                        "background: transparent;")
+    v.addWidget(phone)
+    return band
 
 
 def page_icon_button(label, kind, slot):
@@ -472,3 +642,148 @@ def page_icon_button(label, kind, slot):
         "QToolButton:disabled { background: #B9C4CE; color: #6B7A88; }")
     b.clicked.connect(slot)
     return b
+
+
+# ---------- حوارات عربية بالكامل: لا زر إنجليزي في البرنامج ----------
+# أزرار Qt القياسية (OK/Cancel/Yes/No) إنجليزية افتراضياً، لذا كل رسائل
+# البرنامج تمر من هنا: زر واحد «حسناً» للمعلومات والتحذيرات والأخطاء،
+# و«نعم / لا» لأسئلة التأكيد، و«موافق / إلغاء» لحوارات الإدخال.
+
+def _arabic_box(parent, icon, title, text):
+    """صندوق رسالة أساسي بعنوان ونص عربيين واتجاه RTL — بلا أزرار بعد."""
+    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtCore import Qt
+    box = QMessageBox(parent)
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.setLayoutDirection(Qt.RightToLeft)
+    return box
+
+
+def msg_info(parent, title, text):
+    """رسالة معلومات بزر «حسناً»."""
+    from PySide6.QtWidgets import QMessageBox
+    box = _arabic_box(parent, QMessageBox.Information, title, text)
+    box.addButton("حسناً", QMessageBox.AcceptRole)
+    box.exec()
+
+
+def msg_warn(parent, title, text):
+    """رسالة تحذير بزر «حسناً»."""
+    from PySide6.QtWidgets import QMessageBox
+    box = _arabic_box(parent, QMessageBox.Warning, title, text)
+    box.addButton("حسناً", QMessageBox.AcceptRole)
+    box.exec()
+
+
+def msg_error(parent, title, text):
+    """رسالة خطأ بزر «حسناً»."""
+    from PySide6.QtWidgets import QMessageBox
+    box = _arabic_box(parent, QMessageBox.Critical, title, text)
+    box.addButton("حسناً", QMessageBox.AcceptRole)
+    box.exec()
+
+
+def msg_confirm(parent, title, text):
+    """سؤال تأكيد بزرَّي «نعم / لا» — يعيد True عند «نعم» فقط."""
+    from PySide6.QtWidgets import QMessageBox
+    box = _arabic_box(parent, QMessageBox.Question, title, text)
+    yes = box.addButton("نعم", QMessageBox.YesRole)
+    box.addButton("لا", QMessageBox.NoRole)
+    box.setDefaultButton(yes)
+    box.exec()
+    return box.clickedButton() == yes
+
+
+def _input_dialog(parent, title, label):
+    """حوار إدخال أساسي بزرَّي «موافق / إلغاء» واتجاه RTL."""
+    from PySide6.QtWidgets import QInputDialog
+    from PySide6.QtCore import Qt
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setOkButtonText("موافق")
+    dlg.setCancelButtonText("إلغاء")
+    dlg.setLayoutDirection(Qt.RightToLeft)
+    return dlg
+
+
+def input_text(parent, title, label, default=""):
+    """إدخال نص قصير — يعيد (النص، هل وافق المستخدم)."""
+    from PySide6.QtWidgets import QInputDialog, QDialog
+    dlg = _input_dialog(parent, title, label)
+    dlg.setInputMode(QInputDialog.TextInput)
+    dlg.setTextValue(default)
+    ok = dlg.exec() == QDialog.Accepted
+    return dlg.textValue(), ok
+
+
+def input_number(parent, title, label, value=0.0, minimum=0.0, maximum=1e12, decimals=3):
+    """إدخال رقم — يعيد (الرقم، هل وافق المستخدم)."""
+    from PySide6.QtWidgets import QInputDialog, QDialog
+    dlg = _input_dialog(parent, title, label)
+    dlg.setInputMode(QInputDialog.DoubleInput)
+    dlg.setDoubleDecimals(decimals)
+    dlg.setDoubleRange(minimum, maximum)
+    dlg.setDoubleValue(value)
+    ok = dlg.exec() == QDialog.Accepted
+    return dlg.doubleValue(), ok
+
+
+def pick_item(parent, title, label, items):
+    """اختيار عنصر من قائمة منسدلة.
+    items: نصوص، أو أزواج (الاسم المعروض، القيمة) — يعيد (القيمة، هل وافق)."""
+    from PySide6.QtWidgets import QInputDialog, QDialog
+    pairs = [(it, it) if isinstance(it, str) else it for it in items]
+    dlg = _input_dialog(parent, title, label)
+    dlg.setComboBoxItems([p[0] for p in pairs])
+    dlg.setComboBoxEditable(False)
+    ok = dlg.exec() == QDialog.Accepted
+    if not ok:
+        return None, False
+    chosen = dlg.textValue()
+    for disp, val in pairs:
+        if disp == chosen:
+            return val, True
+    return chosen, True
+
+
+def arabic_button_box(box, ok_text="حفظ", cancel_text="إلغاء"):
+    """يعرّب زرَّي صندوق أزرار حوار (تأكيد/إلغاء) ويعيده."""
+    from PySide6.QtWidgets import QDialogButtonBox
+    ok = box.button(QDialogButtonBox.Ok)
+    if ok is not None:
+        ok.setText(ok_text)
+    cancel = box.button(QDialogButtonBox.Cancel)
+    if cancel is not None:
+        cancel.setText(cancel_text)
+    return box
+
+
+# تسميات أزرار شريط معاينة الطباعة الإنجليزية ← العربية (مطابقة بلا حساسية لحالة الأحرف،
+# لأن Qt تكتبها بصيغ مختلفة: «First page» أو «First Page»).
+_PREVIEW_LABELS = {
+    "print": "طباعة", "close": "إغلاق", "page setup": "إعداد الصفحة",
+    "first page": "الصفحة الأولى", "previous page": "الصفحة السابقة",
+    "next page": "الصفحة التالية", "last page": "الصفحة الأخيرة",
+    "zoom in": "تكبير", "zoom out": "تصغير",
+    "fit width": "ملاءمة العرض", "fit page": "ملاءمة الصفحة",
+    "portrait": "عمودي", "landscape": "أفقي",
+    "show single page": "صفحة واحدة", "show facing pages": "صفحتان",
+    "show overview of all pages": "كل الصفحات",
+}
+
+
+def arabic_preview(preview):
+    """يعرّب أزرار شريط معاينة الطباعة (نصاً وتلميحاً) وعنوان نافذتها."""
+    from PySide6.QtWidgets import QToolButton
+    preview.setWindowTitle("معاينة قبل الطباعة")
+    for b in preview.findChildren(QToolButton):
+        for src in (b.text(), b.toolTip()):
+            ar = _PREVIEW_LABELS.get((src or "").lower())
+            if ar:
+                b.setText(ar)
+                b.setToolTip(ar)
+                break
+    return preview

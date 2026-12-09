@@ -4,7 +4,7 @@
 - Windows: %APPDATA%\\TradingSystem\\data.db
 - Linux/macOS (للاختبار): ~/.trading-system/data.db
 العملة الأساسية: الجنيه السوداني (SDG) بخانتين عشريتين.
-قائمة العملات المدعومة (الرمز: الاسم العربي، عدد الخانات العشرية) — تُستخدم
+قائمة العملات المدعومة (الكود: الاسم العربي، عدد الخانات العشرية) — تُستخدم
 لتنسيق المبالغ في كل الشاشات ولتغذية قوائم العملات في الإعدادات ومعالج الإعداد.
 """
 import os, sys
@@ -38,14 +38,87 @@ def currency_decimals(code):
 
 
 def currency_name(code):
-    """الاسم العربي لعملة ما (أو الرمز نفسه إن لم تكن في القائمة)."""
+    """الاسم العربي لعملة ما (أو الكود نفسه إن لم تكن في القائمة)."""
     return CURRENCIES.get((code or "").upper(), ((code or ""), 2))[0] or (code or "")
 
 
+# أسماء عربية قصيرة للعملات تُعرض بعد المبالغ بدلاً من الكود اللاتيني
+# (البرنامج بالعربية فقط — لا مصطلح إنجليزي في أي شاشة).
+CURRENCY_SHORT = {
+    "SDG": "جنيه", "LYD": "دينار", "USD": "دولار", "SAR": "ريال",
+    "AED": "درهم", "EGP": "جنيه", "EUR": "يورو",
+}
+
+
+def currency_short(code):
+    """الاسم العربي القصير لعملة ما بعد المبالغ: «جنيه» لا «SDG»."""
+    return CURRENCY_SHORT.get((code or "").upper(), currency_name(code))
+
+
 def currency_label(code):
-    """تسمية عرض للعملة: «الجنيه السوداني (SDG) — خانة عشرية 2» مثلاً."""
+    """تسمية عرض للعملة بالعربية فقط: «الجنيه السوداني — خانة عشرية 2»."""
     code = (code or "").upper()
-    return f"{currency_name(code)} ({code}) — {currency_decimals(code)} خانات عشرية"
+    return f"{currency_name(code)} — {currency_decimals(code)} خانات عشرية"
+
+
+# أسماء الأدوار بالعربية — المفاتيح الداخلية تبقى كما هي في قاعدة البيانات
+# (لئلا تنكسر قواعد البيانات المثبتة)، والعرض في كل الشاشات بالعربية فقط.
+ROLE_NAMES = {
+    "admin": "مدير النظام", "accountant": "محاسب", "cashier": "أمين صندوق",
+    "storekeeper": "أمين مخزن", "custom": "دور مخصص",
+}
+
+
+def role_name(key):
+    """الاسم العربي لدور ما؛ الأدوار المخصصة تُعرض باسمها كما كتبه المدير."""
+    return ROLE_NAMES.get(key or "", key or "")
+
+
+# أسماء الصلاحيات بالعربية — تُعرض في حوارات الأدوار بدلاً من مفاتيحها.
+PERM_NAMES = {
+    "sales.view": "عرض المبيعات", "sales.add": "إضافة فواتير بيع",
+    "sales.discount": "منح خصم في البيع", "sales.credit": "البيع الآجل",
+    "sales.*": "المبيعات (كلها)",
+    "purchases.view": "عرض المشتريات", "purchases.*": "المشتريات (كلها)",
+    "accounting.*": "المحاسبة (كلها)", "reports.*": "التقارير (كلها)",
+    "reports.sales": "تقرير المبيعات", "reports.inventory": "تقرير المخزون",
+    "reports.parties": "تقرير العملاء والموردين", "reports.accounting": "تقرير المحاسبة",
+    "reports.cash": "تقرير الصندوق",
+    "cash.view": "عرض الصندوق", "cash.*": "الصندوق (كله)",
+    "cash.voucher": "سندات القبض والصرف", "cash.expense": "تسجيل مصروف",
+    "cash.revenue": "تسجيل إيراد", "cash.transfer": "تحويل بين الصناديق",
+    "cash.shift": "فتح وإغلاق الورديات", "cash.manage": "إدارة الصناديق",
+    "parties.view": "عرض العملاء والموردين", "parties.*": "العملاء والموردون (كلهم)",
+    "inventory.view": "عرض المخزون", "inventory.*": "المخزون (كله)",
+    "counts.*": "الجرد (كله)", "counts.create": "إنشاء جرد", "counts.approve": "اعتماد الجرد",
+    "users.manage": "إدارة المستخدمين والأدوار", "settings.manage": "إدارة الإعدادات",
+}
+
+
+def perm_name(key):
+    """الاسم العربي لصلاحية ما."""
+    return PERM_NAMES.get(key or "", key or "")
+
+
+# أسماء أفعال وكيانات سجل العمليات بالعربية — تُعرض في جدول السجل.
+ACTION_NAMES = {
+    "create": "إنشاء", "open": "فتح", "close": "إغلاق",
+    "approve": "اعتماد", "reverse_journal": "قيد عكسي",
+}
+ENTITY_NAMES = {
+    "purchase_invoices": "فاتورة شراء", "sales_invoices": "فاتورة بيع",
+    "returns": "مرتجع", "payments": "دفعة", "vouchers": "سند",
+    "expenses": "مصروف", "revenues": "إيراد", "cash_movements": "حركة صندوق",
+    "shifts": "وردية", "inventory_counts": "جرد", "journal_entries": "قيد محاسبي",
+}
+
+
+def action_name(key):
+    return ACTION_NAMES.get(key or "", key or "")
+
+
+def entity_name(key):
+    return ENTITY_NAMES.get(key or "", key or "")
 VERSION = "1.0.0"
 
 # الألوان — كما في شاشات الفيديو: أزرق داكن جداً للشرائط العلوية، أزرق ملكي

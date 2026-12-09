@@ -14,7 +14,7 @@
 """
 import csv
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QMessageBox, QDialog,
+                               QTableWidget, QTableWidgetItem, QTabWidget, QDialog,
                                QFormLayout, QGridLayout, QDoubleSpinBox, QComboBox, QDateEdit, QRadioButton,
                                QCheckBox, QButtonGroup, QMenu, QFileDialog, QGroupBox, QScrollArea)
 from PySide6.QtCore import Qt, QDate
@@ -30,22 +30,19 @@ except ImportError:  # noqa: BLE001
 from ..config import COLORS, BASE_CURRENCY, currency_decimals
 from ..services import collect_payment, customer_balance, supplier_balance, debt_statement
 from ..database import get_setting
-from .theme import fmt_money, fmt_amount, section_label, align_numbers, tidy_page, page_icon_button, fit_table
+from .theme import (fmt_money, fmt_amount, section_label, align_numbers, tidy_page,
+                      page_icon_button, fit_table, chain_enter, msg_error, msg_info,
+                      msg_warn, msg_confirm, arabic_preview)
+from .flowlayout import FlowLayout
 from .printing import table_html, print_html
-
 SALE_TYPES = ["قطاعي", "جملة 1", "جملة 2", "تكلفة"]
-
-
 def _clean_phone(phone):
     """تنظيف الهاتف: إزالة المسافات فقط — يُحفظ الصفر الأول كما هو
     (أرقام سودانية مثل 091... تبقى 091...؛ إزالة الصفر كانت عادة ليبية
     تُفسد الأرقام)."""
     return (phone or "").strip()
-
-
 class ReportDialog(QDialog):
     """حوار تقرير عام: جدول + طباعة (معاينة) + تصدير CSV."""
-
     def __init__(self, parent, title, headers, rows, totals=None, period=""):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -67,13 +64,12 @@ class ReportDialog(QDialog):
         btns = QHBoxLayout()
         b_print = QPushButton("طباعة")
         b_print.clicked.connect(self._print)
-        b_csv = QPushButton("تصدير CSV")
+        b_csv = QPushButton("تصدير جدول")
         b_csv.clicked.connect(self._csv)
         b_close = QPushButton("إغلاق")
         b_close.clicked.connect(self.accept)
         btns.addWidget(b_print); btns.addWidget(b_csv); btns.addStretch(); btns.addWidget(b_close)
         lay.addLayout(btns)
-
     def _print(self):
         html_doc = table_html(self._title, self._headers,
                               [[self.table.item(i, j).text() if self.table.item(i, j) else ""
@@ -83,10 +79,9 @@ class ReportDialog(QDialog):
         try:
             print_html(self, html_doc)
         except RuntimeError as exc:
-            QMessageBox.warning(self, "الطباعة", str(exc))
-
+            msg_warn(self, "الطباعة", str(exc))
     def _csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "حفظ التقرير CSV", "report.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "حفظ التقرير", "report.csv", "جدول بيانات (*.csv)")
         if not path:
             return
         try:
@@ -96,21 +91,17 @@ class ReportDialog(QDialog):
                 for i in range(self.table.rowCount()):
                     w.writerow([self.table.item(i, j).text() if self.table.item(i, j) else ""
                                 for j in range(self.table.columnCount())])
-            QMessageBox.information(self, "تصدير", f"تم حفظ التقرير في:\n{path}")
+            msg_info(self, "تصدير", f"تم حفظ التقرير في:\n{path}")
         except OSError as exc:
-            QMessageBox.critical(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
-
-
+            msg_error(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
 class _CustomerCard(QWidget):
     """بطاقة عميل دلفي الكاملة."""
-
     def _cur(self):
         """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
         try:
             return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
         except Exception:
             return BASE_CURRENCY
-
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -119,7 +110,6 @@ class _CustomerCard(QWidget):
         self._build_ui()
         self._build_shortcuts()
         self.refresh()
-
     # ---------- بناء الواجهة ----------
     def _build_ui(self):
         # المحتوى داخل منطقة تمرير حتى لا يُقصّ على الشاشات القصيرة
@@ -127,8 +117,10 @@ class _CustomerCard(QWidget):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
-        # صف أيقونات واحد (كما في الفيديو): أيقونة + تسمية + اختصار لكل عملية
-        tb = QHBoxLayout()
+        # صف أيقونات واحد (كما في الفيديو): أيقونة + تسمية + اختصار لكل عملية —
+        # يلتف لصف ثانٍ على الشاشة الضيقة بدل أن يقصّ المحتوى
+        tb = FlowLayout()
+        tb.setSpacing(4)
         self.b_add = page_icon_button("إضافة  F8", "plus", self._add)
         self.b_edit = page_icon_button("تعديل  F7", "pencil", self._edit)
         self.b_save = page_icon_button("حفظ  F6", "disk", self._save)
@@ -144,9 +136,7 @@ class _CustomerCard(QWidget):
                   self.b_last, self.b_undo, self.b_tools, self.b_search,
                   self.b_refresh, self.b_close):
             tb.addWidget(b)
-        tb.addStretch()
         lay.addLayout(tb)
-
         # صف التصفية: بحث سريع + فترة + كشف حساب
         srow = QHBoxLayout()
         srow.addWidget(QLabel("بحث:"))
@@ -155,19 +145,16 @@ class _CustomerCard(QWidget):
         self.search.textChanged.connect(self.refresh)
         srow.addWidget(self.search, 1)
         srow.addWidget(QLabel("من:"))
-        self.date_from = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day()))
-        self.date_from.setCalendarPopup(True); self.date_from.setDisplayFormat("yyyy-MM-dd")
+        self.date_from = QDateEdit(QDate.currentDate().addDays(1 - QDate.currentDate().day())); self.date_from.setDisplayFormat("yyyy-MM-dd")
         srow.addWidget(self.date_from)
         srow.addWidget(QLabel("إلى:"))
-        self.date_to = QDateEdit(QDate.currentDate())
-        self.date_to.setCalendarPopup(True); self.date_to.setDisplayFormat("yyyy-MM-dd")
+        self.date_to = QDateEdit(QDate.currentDate()); self.date_to.setDisplayFormat("yyyy-MM-dd")
         srow.addWidget(self.date_to)
         self.b_stmt = QPushButton("كشف حساب"); self.b_stmt.clicked.connect(self._customer_details)
         self.b_share = QPushButton("مشاركة الكشف"); self.b_share.clicked.connect(self._share_statement)
-        self.b_share.setToolTip("مشاركة كشف الحساب عبر SMS / WhatsApp")
+        self.b_share.setToolTip("مشاركة كشف الحساب عبر رسالة / واتساب")
         srow.addWidget(self.b_stmt); srow.addWidget(self.b_share)
         lay.addLayout(srow)
-
         # الوسط: الحقول (يمين) + أزرار العمليات والكشوفات (يسار)
         mid = QHBoxLayout()
         mid.setSpacing(10)
@@ -177,22 +164,24 @@ class _CustomerCard(QWidget):
         form.setSpacing(8)
         form.setColumnStretch(1, 1)
         form.setColumnStretch(3, 2)
-
         def _flabel(text):
             lab = QLabel(text)
             lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             return lab
-
         self.f_id = QLineEdit(); self.f_id.setReadOnly(True)
         self.f_name = QLineEdit()
         self.f_opening = QDoubleSpinBox(); self.f_opening.setRange(-10**12, 10**12); self.f_opening.setDecimals(currency_decimals(self._cur()))
+        self.f_opening.setMaximumWidth(170)  # حتى لا يمدّ الشبكة بعرض 13 رقماً
         self.f_current = QLineEdit(); self.f_current.setReadOnly(True)
         self.f_current.setStyleSheet("font-size: 18px; font-weight: bold;")
         self.f_credit_limit = QDoubleSpinBox(); self.f_credit_limit.setRange(0, 10**12); self.f_credit_limit.setDecimals(currency_decimals(self._cur()))
+        self.f_credit_limit.setMaximumWidth(170)
         self.f_phone = QLineEdit(); self.f_phone.setPlaceholderText("مثال: 0912345678")
+        # ذكي: كتابة هاتف عميل موجود تملأ بطاقته ورصيده فوراً — بلا بحث
+        self.f_phone.textChanged.connect(self._on_phone_typed)
         self.f_landline = QLineEdit()
         self.f_region = QComboBox(); self.f_region.setEditable(True)
-        self.f_start = QDateEdit(QDate.currentDate()); self.f_start.setCalendarPopup(True); self.f_start.setDisplayFormat("yyyy-MM-dd")
+        self.f_start = QDateEdit(QDate.currentDate()); self.f_start.setDisplayFormat("yyyy-MM-dd")
         self.f_email = QLineEdit()
         self.f_rep = QComboBox(); self.f_rep.setEditable(True)
         self.f_barcode = QLineEdit()
@@ -257,7 +246,6 @@ class _CustomerCard(QWidget):
         ops.addWidget(self.b_collect); ops.addWidget(self.b_pay); ops.addWidget(self.b_pos)
         form.addLayout(ops, 11, 0, 1, 4)
         mid.addWidget(card_box, 2)
-
         # القائمة الجانبية: 15 زر كشوفات
         side_box = QGroupBox("كشوفات العميل")
         side = QVBoxLayout(side_box)
@@ -288,7 +276,6 @@ class _CustomerCard(QWidget):
         side.addStretch()
         mid.addWidget(side_box, 1)
         lay.addLayout(mid)
-
         # الجدول السفلي — أعمدة دلفي السبعة
         lay.addWidget(section_label("قائمة العملاء:"))
         self.table = QTableWidget(0, 7)
@@ -297,7 +284,6 @@ class _CustomerCard(QWidget):
         self.table.setMaximumHeight(220)
         self.table.itemSelectionChanged.connect(self._on_select)
         lay.addWidget(self.table)
-
         lay.addWidget(section_label("كشف حساب العميل المحدد:"))
         self.stmt = QTableWidget(0, 4)
         self.stmt.setHorizontalHeaderLabels(["التاريخ", "البيان", "مدين", "دائن"])
@@ -306,15 +292,14 @@ class _CustomerCard(QWidget):
         self.balance_label = QLabel("الرصيد: 0.000")
         self.balance_label.setObjectName("bigBalance")
         lay.addWidget(self.balance_label)
-
         scroll = QScrollArea()
         scroll.setWidget(content)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # لا تمرير أفقي أبداً — المحتوى يلتف
         page_lay = QVBoxLayout(self)
         page_lay.setContentsMargins(0, 0, 0, 0)
         page_lay.addWidget(scroll)
-
     def _build_shortcuts(self):
         def sc(key, fn):
             s = QShortcut(QKeySequence(key), self)
@@ -327,33 +312,26 @@ class _CustomerCard(QWidget):
         sc("F5", self._undo)
         sc("Ctrl+F", self._focus_search)
         sc("Ctrl+R", self.refresh)
-
     # ---------- أدوات مساعدة ----------
     def set_user(self, user):
         self.user = user
-
     def _period(self):
         return (self.date_from.date().toString("yyyy-MM-dd"),
                 self.date_to.date().toString("yyyy-MM-dd"))
-
     def _go_home(self):
         win = self.window()
         if win is not None and hasattr(win, "show_page"):
             win.show_page("الشاشة الرئيسية")
-
     def _go_pos(self):
         win = self.window()
         if win is not None and hasattr(win, "show_page"):
             win.show_page("نقطة بيع")
-
     def _focus_search(self):
         self.search.setFocus()
         self.search.selectAll()
-
     def _show_report(self, title, headers, rows, totals=None):
         start, end = self._period()
         ReportDialog(self, title, headers, rows, totals, period=f"{start} إلى {end}").exec()
-
     def _fill_combos(self):
         for combo, col in ((self.f_region, "region"), (self.f_rep, "sales_rep")):
             cur = combo.currentText()
@@ -364,7 +342,6 @@ class _CustomerCard(QWidget):
             combo.addItems(vals)
             combo.setCurrentText(cur)
             combo.blockSignals(False)
-
     # ---------- العرض والتحديد ----------
     def refresh(self):
         if self.con is None:
@@ -398,19 +375,32 @@ class _CustomerCard(QWidget):
         self._show_statement()
         align_numbers(self.table, (3,))
         fit_table(self.table, 1)
-
     def _selected_id(self):
         row = self.table.currentRow()
         if row < 0:
             return None
         return self.table.item(row, 0).data(Qt.UserRole)
-
     def _on_select(self):
         pid = self._selected_id()
         if pid:
             self._load_customer(pid)
         self._show_statement()
-
+    def _on_phone_typed(self, text):
+        """عند كتابة هاتف عميل مسجَّل أثناء إضافة عميل جديد: تُملأ بطاقته
+        ورصيده فوراً بدل إعادة إدخال بياناته."""
+        if self.current_id or self.con is None:
+            return
+        phone = _clean_phone(text)
+        if len(phone) < 9:
+            return
+        row = self.con.execute(
+            "SELECT id FROM customers WHERE phone=? ORDER BY id LIMIT 1", (phone,)).fetchone()
+        if row:
+            self._load_customer(row["id"])
+            for i in range(self.table.rowCount()):
+                if self.table.item(i, 0) and self.table.item(i, 0).data(Qt.UserRole) == row["id"]:
+                    self.table.setCurrentCell(i, 0)
+                    break
     def _load_customer(self, pid):
         row = self.con.execute("SELECT * FROM customers WHERE id=?", (pid,)).fetchone()
         if not row:
@@ -443,7 +433,6 @@ class _CustomerCard(QWidget):
         self.c_is_general.setChecked(row["customer_type"] == "عام" and not row["is_customer"] and not row["is_supplier"])
         self.f_earned.setValue(row["earned_discount"] or 0)
         self.f_allowed.setValue(row["allowed_discount"] or 0)
-
     # ---------- إضافة / تعديل / حفظ / حذف / تراجع ----------
     def _clear_form(self):
         self.current_id = None
@@ -465,21 +454,18 @@ class _CustomerCard(QWidget):
         self.f_earned.setValue(0)
         self.f_allowed.setValue(0)
         self.f_name.setFocus()
-
     def _add(self):
         self._clear_form()
-
     def _edit(self):
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         self.editing = True
         self.f_name.setFocus()
-
     def _save(self):
         name = self.f_name.text().strip()
         if not name:
-            QMessageBox.warning(self, "خطأ", "أدخل اسم العميل.")
+            msg_warn(self, "خطأ", "أدخل اسم العميل.")
             return
         phone = _clean_phone(self.f_phone.text())
         landline = _clean_phone(self.f_landline.text())
@@ -510,63 +496,57 @@ class _CustomerCard(QWidget):
                 self.current_id = cur.lastrowid
             self.con.commit()
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر الحفظ", str(e))
+            msg_error(self, "تعذّر الحفظ", str(e))
             return
         self.editing = False
         self.refresh()
-        QMessageBox.information(self, "تم", "تم حفظ بطاقة العميل بنجاح.")
-
+        msg_info(self, "تم", "تم حفظ بطاقة العميل بنجاح.")
     def _delete(self):
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         n = self.con.execute("SELECT COUNT(*) c FROM sales_invoices WHERE customer_id=?",
                              (self.current_id,)).fetchone()["c"]
         if n:
-            QMessageBox.warning(self, "لا يمكن الحذف",
+            msg_warn(self, "لا يمكن الحذف",
                                 f"هذا العميل لديه {n} فاتورة بيع — لا يُحذف عميل له معاملات.")
             return
-        if QMessageBox.question(self, "تأكيد الحذف", "هل تريد حذف هذا العميل؟",
-                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if not msg_confirm(self, "تأكيد الحذف", "هل تريد حذف هذا العميل؟"):
             return
         self.con.execute("DELETE FROM customers WHERE id=?", (self.current_id,))
         self.con.commit()
         self.current_id = None
         self._clear_form()
         self.refresh()
-
     def _undo(self):
         if self.current_id:
             self._load_customer(self.current_id)
         else:
             self._clear_form()
         self.editing = False
-
     def _navigate(self, first=True):
         rows = self.con.execute("SELECT id FROM customers ORDER BY id").fetchall()
         if not rows:
             return
         self._load_customer(rows[0]["id"] if first else rows[-1]["id"])
         self._show_statement()
-
     def _tools_menu(self):
         menu = QMenu(self)
         a1 = menu.addAction("تحديث جميع العملاء")
         a2 = menu.addAction("طباعة كل العملاء")
-        a3 = menu.addAction("تصدير العملاء إلى CSV")
+        a3 = menu.addAction("تصدير العملاء إلى جدول")
         act = menu.exec(self.b_tools.mapToGlobal(self.b_tools.rect().bottomLeft()))
         if act == a1:
             self.refresh()
-            QMessageBox.information(self, "تحديث", "تم تحديث أرصدة جميع العملاء.")
+            msg_info(self, "تحديث", "تم تحديث أرصدة جميع العملاء.")
         elif act == a2:
             self._print_all_customers()
         elif act == a3:
             self._export_excel()
-
     # ---------- تحصيل / صرف ----------
     def _collect(self, direction):
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         dlg = QDialog(self)
         dlg.setWindowTitle("استلام مبلغ من عميل" if direction == "in" else "صرف مبلغ لعميل")
@@ -584,15 +564,14 @@ class _CustomerCard(QWidget):
                                 method="cash",
                                 cashbox_id=1, user_id=(self.user or {}).get("id"), note=note.text())
             except Exception as e:
-                QMessageBox.critical(dlg, "خطأ", str(e))
+                msg_error(dlg, "خطأ", str(e))
                 return
-            QMessageBox.information(dlg, "تم", "تم تسجيل العملية بنجاح.")
+            msg_info(dlg, "تم", "تم تسجيل العملية بنجاح.")
             dlg.accept()
             self.refresh()
         btn.clicked.connect(_do)
         lay.addWidget(btn)
         dlg.exec()
-
     # ---------- كشف الحساب ----------
     def _statement_rows(self, pid, start=None, end=None):
         rows = []
@@ -615,7 +594,6 @@ class _CustomerCard(QWidget):
                 continue
             rows.append((r["date"], f"تحصيل {r['note'] or ''}", 0, r["amount"]))
         return sorted(rows)
-
     def _show_statement(self):
         if not self.current_id:
             self.stmt.setRowCount(0)
@@ -633,10 +611,9 @@ class _CustomerCard(QWidget):
                                          f"color: {COLORS['green']};" if bal > 0 else "")
         align_numbers(self.stmt, (2, 3))
         fit_table(self.stmt, 1)
-
     def _customer_details(self):
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         start, end = self._period()
         name = self.con.execute("SELECT name FROM customers WHERE id=?", (self.current_id,)).fetchone()["name"]
@@ -646,7 +623,6 @@ class _CustomerCard(QWidget):
                           ["التاريخ", "البيان", "مدين", "دائن"],
                           [[d, desc, fmt_money(dr, self._cur()), fmt_money(cr, self._cur())] for d, desc, dr, cr in rows],
                           {"الرصيد الحالي": fmt_money(bal, self._cur())})
-
     def _statement_html(self, pid):
         name = self.con.execute("SELECT name FROM customers WHERE id=?", (pid,)).fetchone()["name"]
         rows = self._statement_rows(pid)
@@ -656,12 +632,11 @@ class _CustomerCard(QWidget):
         return (f"<html dir='rtl'><body><h2>كشف حساب — {name}</h2>"
                 f"<table border='1' width='100%'><tr><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th></tr>{body}</table>"
                 f"<h3>الرصيد الحالي: {fmt_money(bal, self._cur())}</h3></body></html>")
-
     def _share_statement(self):
         """كشف حساب SMS / WhatsApp: يُصدَّر الكشف كملف HTML ليُشارَك عبر واتساب من الهاتف
         (لا يوجد إرسال مباشر من برنامج سطح المكتب)."""
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "حفظ كشف الحساب للمشاركة", "statement.html", "HTML (*.html)")
         if not path:
@@ -669,21 +644,20 @@ class _CustomerCard(QWidget):
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self._statement_html(self.current_id))
-            QMessageBox.information(self, "تم", f"تم حفظ كشف الحساب في:\n{path}\nأرسله للعميل عبر واتساب من هاتفك.")
+            msg_info(self, "تم", f"تم حفظ كشف الحساب في:\n{path}\nأرسله للعميل عبر واتساب من هاتفك.")
         except OSError as exc:
-            QMessageBox.critical(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
-
+            msg_error(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
     def _print_statement(self):
         if not self.current_id:
-            QMessageBox.warning(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر عميلاً من الجدول أولاً.")
             return
         printer = QPrinter(QPrinter.HighResolution)
         dlg = QPrintPreviewDialog(printer, self)
+        arabic_preview(dlg)
         doc = QTextDocument()
         doc.setHtml(self._statement_html(self.current_id))
         dlg.paintRequested.connect(lambda p: doc.print_(p))
         dlg.exec()
-
     # ---------- كشف الديون (قائمة دلفي المنسدلة بمستويين) ----------
     def open_debt_statement(self):
         menu = QMenu(self)
@@ -698,7 +672,6 @@ class _CustomerCard(QWidget):
                         lambda _c, b=basis, k=kind, st=sale_type: self._show_debt(b, k, st))
         menu.exec(self.b_tools.mapToGlobal(self.b_tools.rect().bottomLeft())
                   if hasattr(self, "b_tools") else self.mapToGlobal(self.rect().topLeft()))
-
     def _show_debt(self, basis, kind, sale_type):
         rows = debt_statement(self.con, "customer", basis, kind, sale_type)
         total = sum(abs(r[2]) for r in rows)
@@ -709,7 +682,6 @@ class _CustomerCard(QWidget):
                           ["رقم العميل", "اسم العميل", "الرصيد", "المنطقة", "المندوب"],
                           [[r[0], r[1], fmt_money(r[2], self._cur()), r[3], r[4]] for r in rows],
                           {"عدد العملاء": len(rows), "الإجمالي": fmt_money(total, self._cur())})
-
     # ---------- الكشوفات الجانبية ----------
     def _print_all_customers(self):
         rows = self.con.execute("SELECT * FROM customers ORDER BY name").fetchall()
@@ -721,8 +693,7 @@ class _CustomerCard(QWidget):
         try:
             print_html(self, html_doc)
         except RuntimeError as exc:
-            QMessageBox.warning(self, "الطباعة", str(exc))
-
+            msg_warn(self, "الطباعة", str(exc))
     def _receipts_statement(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -734,7 +705,6 @@ class _CustomerCard(QWidget):
         self._show_report("كشف بالاستلامات", ["التاريخ", "العميل", "المبلغ", "ملاحظة"],
                           [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
-
     def _payments_statement(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -746,7 +716,6 @@ class _CustomerCard(QWidget):
         self._show_report("كشف بالمدفوعات", ["التاريخ", "العميل", "المبلغ", "ملاحظة"],
                           [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
-
     def _by_group(self, kind, group):
         col = "region" if group == "region" else "sales_rep"
         label = "المنطقة" if group == "region" else "المندوب"
@@ -764,7 +733,6 @@ class _CustomerCard(QWidget):
         rows = [[k, v[0], fmt_money(v[1], self._cur())] for k, v in sorted(agg.items(), key=lambda kv: -kv[1][1])]
         self._show_report(f"{kind_label} حسب {label}", [label, "عدد العملاء", "إجمالي الرصيد"], rows,
                           {"الإجمالي": fmt_money(sum(v[1] for v in agg.values()), self._cur())})
-
     def _latest_receipts(self):
         rows = self.con.execute(
             """SELECT p.date, COALESCE(c.name,'—'), p.amount, p.method FROM payments p
@@ -775,7 +743,6 @@ class _CustomerCard(QWidget):
         self._show_report("آخر استلامات نقدية", ["التاريخ", "العميل", "المبلغ", "الطريقة"],
                           [[r[0], r[1], fmt_money(r[2], self._cur()), r[3] or ""] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
-
     def _profits_by_customer(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -789,7 +756,6 @@ class _CustomerCard(QWidget):
         total = sum(r[1] - r[2] for r in rows)
         self._show_report("الأرباح من العملاء", ["العميل", "المبيعات", "التكلفة", "الربح"], data,
                           {"إجمالي الربح": fmt_money(total, self._cur())})
-
     def _returns_statement(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -801,7 +767,6 @@ class _CustomerCard(QWidget):
         self._show_report("كشف بالعائد (مرتجعات البيع)", ["التاريخ", "رقم المرتجع", "العميل", "المبلغ", "السبب"],
                           [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), r[4] or ""] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
-
     def _customer_purchases(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -815,7 +780,6 @@ class _CustomerCard(QWidget):
                           ["التاريخ", "رقم الفاتورة", "العميل/المورد", "الإجمالي", "المتبقي"],
                           [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), fmt_money(r[4], self._cur())] for r in rows],
                           {"الإجمالي": fmt_money(total, self._cur())})
-
     def _all_moves(self):
         start, end = self._period()
         rows = self.con.execute(
@@ -829,10 +793,9 @@ class _CustomerCard(QWidget):
                ORDER BY 1""", (start, end, start, end)).fetchall()
         self._show_report("حركات كل العملاء", ["التاريخ", "العميل", "البيان", "مدين", "دائن"],
                           [[r[0], r[1], r[2], fmt_money(r[3], self._cur()), fmt_money(r[4], self._cur())] for r in rows])
-
     def _export_excel(self):
         rows = self.con.execute("SELECT * FROM customers ORDER BY name").fetchall()
-        path, _ = QFileDialog.getSaveFileName(self, "حفظ العملاء CSV", "customers.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "حفظ العملاء", "customers.csv", "جدول بيانات (*.csv)")
         if not path:
             return
         try:
@@ -844,21 +807,17 @@ class _CustomerCard(QWidget):
                     w.writerow([r["id"], r["name"], r["phone"] or "", fmt_amount(customer_balance(self.con, r['id']), self._cur()),
                                 r["region"] or "", r["sales_rep"] or "", r["customer_type"], r["sale_type"],
                                 fmt_amount(r['opening_balance'] or 0, self._cur()), fmt_amount(r['credit_limit'] or 0, self._cur())])
-            QMessageBox.information(self, "تصدير", f"تم حفظ ملف العملاء في:\n{path}")
+            msg_info(self, "تصدير", f"تم حفظ ملف العملاء في:\n{path}")
         except OSError as exc:
-            QMessageBox.critical(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
-
-
+            msg_error(self, "خطأ", f"تعذّر حفظ الملف: {exc}")
 class _SupplierTab(QWidget):
     """تبويب الموردين — بطاقة مورد مبسطة بنفس حقول الطرف."""
-
     def _cur(self):
         """العملة الأساسية الحالية من الإعدادات (افتراضياً SDG)."""
         try:
             return get_setting(self.con, "base_currency", BASE_CURRENCY) or BASE_CURRENCY
         except Exception:
             return BASE_CURRENCY
-
     def __init__(self, con, user, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -885,10 +844,8 @@ class _SupplierTab(QWidget):
         self.balance_label = QLabel("الرصيد: 0.000"); self.balance_label.setObjectName("cardValue")
         lay.addWidget(self.balance_label)
         self.refresh()
-
     def set_user(self, user):
         self.user = user
-
     def refresh(self):
         if self.con is None:
             return
@@ -905,13 +862,11 @@ class _SupplierTab(QWidget):
         align_numbers(self.table, (3,))
         fit_table(self.table, 0)
         self._show_statement()
-
     def _selected(self):
         row = self.table.currentRow()
         if row < 0:
             return None, None
         return self.table.item(row, 0).data(Qt.UserRole), self.table.item(row, 0).text()
-
     def _dialog(self, party=None):
         dlg = QDialog(self)
         dlg.setWindowTitle("تعديل مورد" if party else "إضافة مورد")
@@ -928,7 +883,7 @@ class _SupplierTab(QWidget):
         btn = QPushButton("حفظ"); btn.setObjectName("gold")
         def _save():
             if not name.text().strip():
-                QMessageBox.warning(dlg, "خطأ", "أدخل الاسم.")
+                msg_warn(dlg, "خطأ", "أدخل الاسم.")
                 return
             try:
                 if party:
@@ -940,29 +895,40 @@ class _SupplierTab(QWidget):
                                      (name.text().strip(), _clean_phone(phone.text()), address.text().strip(), opening.value()))
                 self.con.commit()
             except Exception as e:
-                QMessageBox.critical(dlg, "تعذّر الحفظ", str(e)); return
+                msg_error(dlg, "تعذّر الحفظ", str(e)); return
             dlg.accept()
         btn.clicked.connect(_save)
         lay.addWidget(btn)
+        # Enter: الاسم → الهاتف → العنوان → الرصيد → الحفظ — بلا فأرة
+        chain_enter([name, phone, address, opening], final=_save)
         return dlg
-
+    def _open_card(self, row=None):
+        """بطاقة المورد حوار غير مشروط: يبقى مفتوحاً ويمكن التنقل لباقي
+        الشاشات أثناءه؛ إن كانت بطاقة مفتوحة تُغلق وتُفتح المطلوبة بدل نسخة ثانية."""
+        if getattr(self, "_card_dlg", None) is not None:
+            try:
+                self._card_dlg.close()
+            except RuntimeError:
+                pass
+            self._card_dlg = None
+        dlg = self._dialog(row)
+        self._card_dlg = dlg
+        dlg.finished.connect(lambda _r: self.refresh())
+        dlg.finished.connect(lambda _r: setattr(self, "_card_dlg", None))
+        dlg.show()
     def _add(self):
-        if self._dialog(None).exec() == QDialog.Accepted:
-            self.refresh()
-
+        self._open_card(None)
     def _edit(self):
         pid, _n = self._selected()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
             return
         row = self.con.execute("SELECT * FROM suppliers WHERE id=?", (pid,)).fetchone()
-        if self._dialog(dict(row)).exec() == QDialog.Accepted:
-            self.refresh()
-
+        self._open_card(dict(row))
     def _pay(self):
         pid, name = self._selected()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
             return
         dlg = QDialog(self); dlg.setWindowTitle("دفع لمورد")
         dlg.setLayoutDirection(Qt.RightToLeft)
@@ -977,12 +943,11 @@ class _SupplierTab(QWidget):
                 collect_payment(self.con, "supplier", pid, amt.value(), cashbox_id=1,
                                 user_id=(self.user or {}).get("id"), note=note.text())
             except Exception as e:
-                QMessageBox.critical(dlg, "خطأ", str(e)); return
-            QMessageBox.information(dlg, "تم", "تم تسجيل الدفع بنجاح.")
+                msg_error(dlg, "خطأ", str(e)); return
+            msg_info(dlg, "تم", "تم تسجيل الدفع بنجاح.")
             dlg.accept(); self.refresh()
         btn.clicked.connect(_do); lay.addWidget(btn)
         dlg.exec()
-
     def _statement_rows(self, pid):
         rows = []
         opening = self.con.execute("SELECT opening_balance FROM suppliers WHERE id=?", (pid,)).fetchone()
@@ -992,7 +957,6 @@ class _SupplierTab(QWidget):
         for r in self.con.execute("SELECT date, amount, note FROM payments WHERE party_type='supplier' AND party_id=? ORDER BY date", (pid,)).fetchall():
             rows.append((r["date"], f"دفع {r['note'] or ''}", r["amount"], 0))
         return sorted(rows)
-
     def _show_statement(self):
         pid, _n = self._selected()
         if not pid:
@@ -1003,11 +967,10 @@ class _SupplierTab(QWidget):
             for j, v in enumerate([d, desc, fmt_money(dr, self._cur()), fmt_money(cr, self._cur())]):
                 self.stmt.setItem(i, j, QTableWidgetItem(str(v)))
         self.balance_label.setText(f"الرصيد: {fmt_money(supplier_balance(self.con, pid), self._cur())}")
-
     def _print_statement(self):
         pid, name = self._selected()
         if not pid:
-            QMessageBox.warning(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
+            msg_warn(self, "تنبيه", "اختر مورداً من الجدول أولاً.")
             return
         rows = self._statement_rows(pid)
         body = "".join(f"<tr><td>{d}</td><td>{desc}</td><td>{fmt_money(dr, self._cur())}</td><td>{fmt_money(cr, self._cur())}</td></tr>"
@@ -1017,14 +980,12 @@ class _SupplierTab(QWidget):
                     f"<h3>الرصيد المستحق: {fmt_money(supplier_balance(self.con, pid), self._cur())}</h3></body></html>")
         printer = QPrinter(QPrinter.HighResolution)
         dlg = QPrintPreviewDialog(printer, self)
+        arabic_preview(dlg)
         doc = QTextDocument(); doc.setHtml(html_doc)
         dlg.paintRequested.connect(lambda p: doc.print_(p))
         dlg.exec()
-
-
 class PartiesPage(QWidget):
     """صفحة العملاء والموردين — تبويب بطاقة عميل (دلفي) + تبويب الموردين."""
-
     def __init__(self, con, user=None, parent=None):
         super().__init__(parent)
         self.con, self.user = con, user
@@ -1038,15 +999,12 @@ class PartiesPage(QWidget):
         tabs.addTab(self.cust_tab, "العملاء")
         tabs.addTab(self.sup_tab, "الموردون")
         lay.addWidget(tabs)
-
     def set_user(self, user):
         self.user = user
         self.cust_tab.set_user(user)
         self.sup_tab.set_user(user)
-
     def refresh(self):
         self.cust_tab.refresh()
         self.sup_tab.refresh()
-
     def open_debt_statement(self):
         self.cust_tab.open_debt_statement()

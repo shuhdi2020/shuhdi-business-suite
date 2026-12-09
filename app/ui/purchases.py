@@ -1,13 +1,66 @@
 # -*- coding: utf-8 -*-
 """فواتير الشراء عبر services.create_purchase: مورد، أصناف، خصم ومصاريف، نقدي/آجل/جزئي."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QMessageBox,
-                               QInputDialog)
+                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox)
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from ..config import BASE_CURRENCY, currency_decimals
 from ..database import get_setting
 from ..services import create_purchase
-from .theme import fmt_money, fmt_amount, section_label, align_numbers, fit_table
+from .theme import (fmt_money, fmt_amount, section_label, align_numbers, fit_table,
+                      chain_enter, input_number, msg_error, msg_info, msg_warn,
+                      arabic_button_box)
+
+
+class _QtyDialog(QDialog):
+    """إدخال الكمية بالعبوة أو بالقطعة: تكتب عدد العبوات فتتحول لقطع تلقائياً
+    (العبوة فيها pack_qty قطعة)؛ ويمكن كتابة القطع مباشرة أيضاً."""
+
+    def __init__(self, name, pack_qty, current_qty, parent=None):
+        super().__init__(parent)
+        self.pack_qty = pack_qty or 0
+        self.setWindowTitle(f"كمية {name}")
+        self.setLayoutDirection(Qt.RightToLeft)
+        lay = QVBoxLayout(self)
+        if self.pack_qty > 1:
+            lay.addWidget(QLabel(f"العبوة فيها {self.pack_qty:g} قطعة — اكتب عدد العبوات:"))
+            self.packs = QDoubleSpinBox()
+            self.packs.setRange(0, 10**9)
+            self.packs.setDecimals(0)
+            self.packs.valueChanged.connect(self._on_packs)
+            lay.addWidget(self.packs)
+        lay.addWidget(QLabel("الكمية بالقطعة:"))
+        self.pieces = QDoubleSpinBox()
+        self.pieces.setRange(0.1, 10**9)
+        self.pieces.setDecimals(3)
+        self.pieces.setValue(current_qty)
+        if self.pack_qty > 1:
+            self.pieces.valueChanged.connect(self._on_pieces)
+        lay.addWidget(self.pieces)
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(btns)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        # Enter: العبوات → القطع → تأكيد — بلا فأرة
+        fields = ([self.packs] if self.pack_qty > 1 else []) + [self.pieces]
+        chain_enter(fields, final=self.accept)
+        if self.pack_qty > 1:
+            if current_qty % self.pack_qty == 0:
+                self.packs.setValue(current_qty / self.pack_qty)
+            else:
+                self.packs.setValue(0)
+
+    def _on_packs(self, v):
+        self.pieces.blockSignals(True)
+        self.pieces.setValue(v * self.pack_qty)
+        self.pieces.blockSignals(False)
+
+    def _on_pieces(self, v):
+        if self.pack_qty > 1 and v % self.pack_qty == 0:
+            self.packs.blockSignals(True)
+            self.packs.setValue(v / self.pack_qty)
+            self.packs.blockSignals(False)
 
 
 class PurchasesPage(QWidget):
@@ -41,6 +94,10 @@ class PurchasesPage(QWidget):
         self.results.setHorizontalHeaderLabels(["الصنف", "الباركود", "سعر الشراء", "الكمية الحالية"])
         self.results.setMaximumHeight(220)
         self.results.cellDoubleClicked.connect(self._add_from_results)
+        # Enter على الصنف المحدد يضيفه للفاتورة — مثل النقر المزدوج، بلا فأرة
+        sc = QShortcut(QKeySequence("Return"), self.results)
+        sc.setContext(Qt.WidgetWithChildrenShortcut)
+        sc.activated.connect(self._add_selected_result)
         lay.addWidget(self.results)
 
         lay.addWidget(section_label("أصناف الفاتورة (انقر مرتين على الكمية أو السعر للتعديل):"))
@@ -50,19 +107,29 @@ class PurchasesPage(QWidget):
         self.table.cellDoubleClicked.connect(self._edit_line)
         lay.addWidget(self.table)
 
-        form = QHBoxLayout()
+        # صفان بدل صف واحد طويل: المورد وطريقة الدفع، ثم الخصم والمصاريف والمدفوع —
+        # حتى لا يتجاوز عرض الصف الشاشة الضيقة
+        form = QVBoxLayout()
+        form1 = QHBoxLayout()
         self.supplier = QComboBox()
-        self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setPrefix("خصم: ")
-        self.discount.valueChanged.connect(self._recalc)
-        self.expenses = QDoubleSpinBox(); self.expenses.setRange(0, 10**9); self.expenses.setPrefix("مصاريف: ")
-        self.expenses.valueChanged.connect(self._recalc)
+        form1.addWidget(QLabel("المورد:")); form1.addWidget(self.supplier, 1)
         self.pay_type = QComboBox(); self.pay_type.addItems(["نقدي", "آجل", "جزئي"])
         self.pay_type.currentTextChanged.connect(self._on_pay_type)
+        form1.addWidget(QLabel("طريقة الدفع:")); form1.addWidget(self.pay_type)
+        form.addLayout(form1)
+        form2 = QHBoxLayout()
+        self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setPrefix("خصم: ")
+        self.discount.setMaximumWidth(170)
+        self.discount.valueChanged.connect(self._recalc)
+        self.expenses = QDoubleSpinBox(); self.expenses.setRange(0, 10**9); self.expenses.setPrefix("مصاريف: ")
+        self.expenses.setMaximumWidth(170)
+        self.expenses.valueChanged.connect(self._recalc)
         self.paid = QDoubleSpinBox(); self.paid.setRange(0, 10**9); self.paid.setPrefix("المدفوع: ")
+        self.paid.setMaximumWidth(170)
         self.paid.valueChanged.connect(self._recalc)
-        form.addWidget(QLabel("المورد:")); form.addWidget(self.supplier)
-        form.addWidget(self.discount); form.addWidget(self.expenses)
-        form.addWidget(self.pay_type); form.addWidget(self.paid)
+        form2.addWidget(self.discount); form2.addWidget(self.expenses)
+        form2.addWidget(self.paid); form2.addStretch()
+        form.addLayout(form2)
         lay.addLayout(form)
 
         tot = QHBoxLayout()
@@ -87,12 +154,29 @@ class PurchasesPage(QWidget):
     def set_user(self, user):
         self.user = user
 
+    def _last_purchase_price(self, pid):
+        """آخر سعر شراء فعلي للصنف من فواتير الشراء؛ وإلا سعر بطاقة الصنف."""
+        row = self.con.execute(
+            "SELECT pl.price FROM purchase_lines pl JOIN purchase_invoices pi ON pi.id=pl.invoice_id "
+            "WHERE pl.product_id=? ORDER BY pi.id DESC, pl.id DESC LIMIT 1", (pid,)).fetchone()
+        if row:
+            return row["price"]
+        r = self.con.execute("SELECT purchase_price FROM products WHERE id=?", (pid,)).fetchone()
+        return r["purchase_price"] if r else 0
+
     def refresh(self):
         if self.con is None:
             return
         self.supplier.clear()
         for r in self.con.execute("SELECT id, name FROM suppliers ORDER BY name").fetchall():
             self.supplier.addItem(r["name"], r["id"])
+        # ذكي: المورد الأخير يُختار تلقائياً — غالباً نفس مورد المرة الماضية
+        last_sup = self.con.execute(
+            "SELECT supplier_id FROM purchase_invoices ORDER BY id DESC LIMIT 1").fetchone()
+        if last_sup and last_sup["supplier_id"]:
+            idx = self.supplier.findData(last_sup["supplier_id"])
+            if idx >= 0:
+                self.supplier.setCurrentIndex(idx)
         self._search()
         rows = self.con.execute(
             "SELECT i.number, i.date, COALESCE(s.name,'—') sup, i.total, i.remaining FROM purchase_invoices i "
@@ -117,9 +201,14 @@ class PurchasesPage(QWidget):
         for i, r in enumerate(rows):
             self.results.setItem(i, 0, QTableWidgetItem(r["name"]))
             self.results.setItem(i, 1, QTableWidgetItem(r["barcode"] or ""))
-            self.results.setItem(i, 2, QTableWidgetItem(fmt_amount(r['purchase_price'], self._cur())))
+            self.results.setItem(i, 2, QTableWidgetItem(fmt_amount(self._last_purchase_price(r["id"]), self._cur())))
             self.results.setItem(i, 3, QTableWidgetItem(str(r["qty"])))
             self.results.item(i, 0).setData(Qt.UserRole, r["id"])
+
+    def _add_selected_result(self):
+        row = self.results.currentRow()
+        if row >= 0:
+            self._add_from_results(row, 0)
 
     def _add_from_results(self, row, _col):
         pid = self.results.item(row, 0).data(Qt.UserRole)
@@ -128,7 +217,8 @@ class PurchasesPage(QWidget):
             if pid in self.lines:
                 self.lines[pid]["qty"] += 1
             else:
-                self.lines[pid] = {"name": r["name"], "price": r["purchase_price"], "qty": 1}
+                # ذكي: سعر الشراء يُملأ تلقائياً من آخر فاتورة شراء للصنف
+                self.lines[pid] = {"name": r["name"], "price": self._last_purchase_price(pid), "qty": 1}
             self._render()
 
     def _render(self):
@@ -146,10 +236,13 @@ class PurchasesPage(QWidget):
         pid = list(self.lines.keys())[row]
         it = self.lines[pid]
         if col == 2:
-            v, ok = QInputDialog.getDouble(self, "تعديل الكمية", f"كمية {it['name']}:", it["qty"], 0.1, 10**9, 3)
-            if ok: it["qty"] = v
+            pq = self.con.execute("SELECT pack_qty FROM products WHERE id=?", (pid,)).fetchone()
+            pack_qty = pq["pack_qty"] if pq else 0
+            dlg = _QtyDialog(it["name"], pack_qty, it["qty"], self)
+            if dlg.exec() == QDialog.Accepted:
+                it["qty"] = dlg.pieces.value()
         elif col == 1:
-            v, ok = QInputDialog.getDouble(self, "تعديل السعر", f"سعر شراء {it['name']}:", it["price"], 0, 10**9, 3)
+            v, ok = input_number(self, "تعديل السعر", f"سعر شراء {it['name']}:", it["price"], 0, 10**9, 3)
             if ok: it["price"] = v
         self._render()
 
@@ -174,10 +267,10 @@ class PurchasesPage(QWidget):
 
     def _confirm(self):
         if not self.lines:
-            QMessageBox.warning(self, "فاتورة فارغة", "أضف أصنافاً إلى الفاتورة أولاً.")
+            msg_warn(self, "فاتورة فارغة", "أضف أصنافاً إلى الفاتورة أولاً.")
             return
         if self.supplier.count() == 0:
-            QMessageBox.warning(self, "لا يوجد مورد", "أضف مورداً أولاً من صفحة العملاء والموردين.")
+            msg_warn(self, "لا يوجد مورد", "أضف مورداً أولاً من صفحة العملاء والموردين.")
             return
         total = self._totals()
         paid = min(self.paid.value(), total)
@@ -192,7 +285,7 @@ class PurchasesPage(QWidget):
                                                  expenses=self.expenses.value(), cashbox_id=1,
                                                  user_id=(self.user or {}).get("id"))
         except Exception as e:
-            QMessageBox.critical(self, "تعذّر اعتماد الشراء", str(e))
+            msg_error(self, "تعذّر اعتماد الشراء", str(e))
             return
-        QMessageBox.information(self, "تم الشراء", f"تم اعتماد فاتورة الشراء {number} بنجاح.")
+        msg_info(self, "تم الشراء", f"تم اعتماد فاتورة الشراء {number} بنجاح.")
         self._clear(); self.refresh()

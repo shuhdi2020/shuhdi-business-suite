@@ -7,6 +7,7 @@
 import sys
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from app.config import APP_NAME  # فارغ عمداً — بدون اسم تجاري
 from app.database import init_db, get_setting
 from app.ui.theme import apply_theme
@@ -141,6 +142,9 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Tajer")  # معرّف داخلي فقط، لا يظهر للمستخدم
     app.setLayoutDirection(Qt.RightToLeft)
+    # خط واضح ومقروء في كل مكان (حتى الحوارات ورسائل النظام): Segoe UI أولاً،
+    # ثم Tahoma — لا خطوط زخرفية/يدوية أبداً.
+    app.setFont(QFont("Segoe UI", 11))
     apply_theme(app)
 
     con = init_db()
@@ -157,7 +161,7 @@ def main():
         user = dlg.user
 
     win = MainWindow(con, user)
-    win.show()
+    win.showMaximized()  # تفتح مملوءة الشاشة دائماً — لا جزء مخفي يميناً أو أسفل
     code = app.exec()
     # نسخ احتياطي تلقائي عند الإغلاق إن فُعّل في الإعدادات
     try:

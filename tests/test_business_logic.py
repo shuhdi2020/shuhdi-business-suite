@@ -81,7 +81,7 @@ class BusinessLogicTestCase(unittest.TestCase):
         pid = self._stocked_product(qty=10, purchase_price=100, sale_price=150)
         inv_id, number, total, cogs = s.create_sale(
             self.con, self.customer_id, [(pid, 4, 150)], paid=0)
-        self.assertTrue(number.startswith("SAL-"))
+        self.assertTrue(number.isdigit())  # رقم صافٍ بلا بادئة لاتينية
         self.assertEqual(total, 600)
         self.assertEqual(cogs, 400)  # 4 × متوسط التكلفة 100
         self.assertEqual(self._qty(pid), 6)
@@ -424,11 +424,11 @@ class BusinessLogicTestCase(unittest.TestCase):
 
     def test_money_formatting_follows_currency(self):
         from app.ui.theme import fmt_money
-        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 LYD")  # LYD بثلاث خانات
-        self.assertEqual(fmt_money(13, "LYD"), "13.000 LYD")
-        self.assertEqual(fmt_money(1500, "SDG"), "1,500.00 SDG")  # SDG بخانتين
-        self.assertEqual(fmt_money(1500, "USD"), "1,500.00 USD")
-        self.assertEqual(fmt_money(0), "0.00 SDG")  # الافتراضي SDG
+        self.assertEqual(fmt_money(1500, "LYD"), "1,500.000 دينار")  # LYD بثلاث خانات
+        self.assertEqual(fmt_money(13, "LYD"), "13.000 دينار")
+        self.assertEqual(fmt_money(1500, "SDG"), "1,500.00 جنيه")  # SDG بخانتين
+        self.assertEqual(fmt_money(1500, "USD"), "1,500.00 دولار")
+        self.assertEqual(fmt_money(0), "0.00 جنيه")  # الافتراضي SDG
 
     def test_invoice_html_thermal_no_logo(self):
         from app.ui.printing import invoice_html
@@ -438,7 +438,9 @@ class BusinessLogicTestCase(unittest.TestCase):
         html = invoice_html(self.con, inv_id, kind="sale", size="thermal")
         self.assertIn("80mm", html)
         self.assertNotIn("<img", html)  # بدون شعار
-        self.assertIn("300.00 SDG", html)  # SDG بخانتين
+        self.assertIn("300.00", html)  # مبلغ صافٍ بلا كسر سطر
+        self.assertIn("الجنيه السوداني", html)  # العملة مذكورة مرة واحدة في البيانات
+        self.assertNotIn("SDG", html)  # لا رمز لاتيني في الفاتورة
         self.assertIn(number, html)
 
 

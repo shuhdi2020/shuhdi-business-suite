@@ -16,8 +16,10 @@ def audit(con, user_id, action, entity, entity_id, details=""):
                 (user_id, action, entity, entity_id, details))
 
 def next_number(con, table, prefix):
+    """رقم المستند التالي — أرقام صافية بلا أي بادئة لاتينية (البرنامج بالعربية فقط).
+    البادئة القديمة (SAL/PUR/RET/VOU/CNT) لم تعد تُستخدم؛ المعامل باقٍ لتوافق الاستدعاءات."""
     n = con.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"] + 1
-    return f"{prefix}-{n:06d}"
+    return f"{n:06d}"
 
 def create_user(con, username, password, full_name, role, must_change=0):
     cur = con.cursor()
@@ -226,7 +228,8 @@ def collect_payment(con, party_type, party_id, amount, method="cash", cashbox_id
     else:
         post_journal(con, f"دفع لمورد #{party_id}", [("2000", amount, 0), ("1000", 0, amount)], ref_type="payment", ref_id=pid, user_id=user_id)
     _cashbox(con, cashbox_id, amount, direction, "payment", pid, user_id)
-    audit(con, user_id, "create", "payments", pid, f"{party_type} {party_id} {amount}")
+    _party_ar = {"customer": "عميل", "supplier": "مورد"}.get(party_type, party_type)
+    audit(con, user_id, "create", "payments", pid, f"{_party_ar} {party_id} {amount}")
     con.commit(); return pid
 
 def create_voucher(con, kind, amount, party="", cashbox_id=1, user_id=None, note=""):

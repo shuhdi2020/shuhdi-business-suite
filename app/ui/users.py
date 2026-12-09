@@ -11,7 +11,7 @@ import json
 try:
     from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                    QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
-                                   QMessageBox, QDialog, QDialogButtonBox, QFormLayout,
+                                   QDialog, QDialogButtonBox, QFormLayout,
                                    QCheckBox, QListWidget, QListWidgetItem)
     from PySide6.QtCore import Qt
     QT_AVAILABLE = True
@@ -25,7 +25,8 @@ except ImportError:
     QDialog = _QtMissing
 
 try:
-    from .theme import has_perm, section_label, fit_table
+    from .theme import (has_perm, section_label, fit_table, input_text, msg_error,
+                          msg_info, msg_warn, msg_confirm, pick_item, arabic_button_box)
 except ImportError:
     def has_perm(user, perm):
         if not user:
@@ -45,11 +46,11 @@ except ImportError:
         pass
 
 try:
-    from ..config import COLORS
+    from ..config import COLORS, role_name, perm_name, action_name, entity_name
     from ..database import init_db
     from ..services import hash_pw, create_user
 except ImportError:
-    from app.config import COLORS
+    from app.config import COLORS, role_name, perm_name, action_name, entity_name
     from app.database import init_db
     from app.services import hash_pw, create_user
 
@@ -84,9 +85,11 @@ class _UserDialog(QDialog):
         form.addRow("الاسم الكامل:", self.full_name)
         self.role = QComboBox()
         for row in con.execute("SELECT name FROM roles ORDER BY name"):
-            self.role.addItem(row["name"])
+            self.role.addItem(role_name(row["name"]), row["name"])
         if user_row:
-            self.role.setCurrentText(user_row["role"])
+            idx = self.role.findData(user_row["role"])
+            if idx >= 0:
+                self.role.setCurrentIndex(idx)
         form.addRow("الدور:", self.role)
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
@@ -100,6 +103,7 @@ class _UserDialog(QDialog):
         self.active.setChecked(bool(user_row["active"]) if user_row else True)
         form.addRow(self.active)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addWidget(buttons)
@@ -108,27 +112,29 @@ class _UserDialog(QDialog):
 class _RoleDialog(QDialog):
     """حوار تعديل صلاحيات دور (ما عدا admin الذي يملك كل شيء)."""
 
-    def __init__(self, con, role_name, parent=None):
+    def __init__(self, con, role_key, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"صلاحيات الدور: {role_name}")
-        self.role_name = role_name
+        self.setWindowTitle(f"صلاحيات الدور: {role_name(role_key)}")
+        self.role_name = role_key
         layout = QVBoxLayout(self)
-        row = con.execute("SELECT permissions FROM roles WHERE name=?", (role_name,)).fetchone()
+        row = con.execute("SELECT permissions FROM roles WHERE name=?", (role_key,)).fetchone()
         current = json.loads(row["permissions"]) if row else []
         self.list = QListWidget()
         for perm in KNOWN_PERMISSIONS:
-            item = QListWidgetItem(perm)
+            item = QListWidgetItem(perm_name(perm))
+            item.setData(Qt.UserRole, perm)
             item.setCheckState(Qt.Checked if perm in current or "*" in current else Qt.Unchecked)
             self.list.addItem(item)
         layout.addWidget(QLabel("حدّد الصلاحيات الممنوحة لهذا الدور:"))
         layout.addWidget(self.list)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def selected_permissions(self):
-        return [self.list.item(i).text() for i in range(self.list.count())
+        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
                 if self.list.item(i).checkState() == Qt.Checked]
 
 
@@ -146,18 +152,20 @@ class _NewRoleDialog(QDialog):
         layout.addLayout(form)
         self.list = QListWidget()
         for perm in KNOWN_PERMISSIONS:
-            item = QListWidgetItem(perm)
+            item = QListWidgetItem(perm_name(perm))
+            item.setData(Qt.UserRole, perm)
             item.setCheckState(Qt.Unchecked)
             self.list.addItem(item)
         layout.addWidget(QLabel("حدّد الصلاحيات الممنوحة لهذا الدور:"))
         layout.addWidget(self.list)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def selected_permissions(self):
-        return [self.list.item(i).text() for i in range(self.list.count())
+        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
                 if self.list.item(i).checkState() == Qt.Checked]
 
 
@@ -237,7 +245,7 @@ class UsersWidget(QWidget):
 
     def _need_perm(self):
         if self.user and not has_perm(self.user, "users.manage"):
-            QMessageBox.warning(self, "صلاحية", "إدارة المستخدمين مقصورة على المدير.")
+            msg_warn(self, "صلاحية", "إدارة المستخدمين مقصورة على المدير.")
             return False
         return True
 
@@ -245,7 +253,7 @@ class UsersWidget(QWidget):
         rows = self.con.execute("SELECT * FROM users ORDER BY id").fetchall()
         self.users_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r["username"], r["full_name"] or "", r["role"],
+            for j, v in enumerate([r["username"], r["full_name"] or "", role_name(r["role"]),
                                    "مفعّل" if r["active"] else "معطّل", r["created_at"] or ""]):
                 self.users_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.users_table, 1)
@@ -261,14 +269,15 @@ class UsersWidget(QWidget):
             rows = [r for r in rows if filt in " ".join(str(c or "") for c in r)]
         self.audit_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, v in enumerate([r[0], r[1], r[2], r[3], r[4] if r[4] is not None else "", r[5] or ""]):
+            for j, v in enumerate([r[0], r[1], action_name(r[2]), entity_name(r[3]),
+                                   r[4] if r[4] is not None else "", r[5] or ""]):
                 self.audit_table.setItem(i, j, QTableWidgetItem(str(v)))
         fit_table(self.audit_table, 5)
 
     def _selected_user_row(self):
         items = self.users_table.selectedItems()
         if not items:
-            QMessageBox.information(self, "مستخدم", "اختر مستخدماً من القائمة أولاً.")
+            msg_info(self, "مستخدم", "اختر مستخدماً من القائمة أولاً.")
             return None
         row = self.con.execute("SELECT * FROM users WHERE username=?", (items[0].text(),)).fetchone()
         return row
@@ -282,22 +291,22 @@ class UsersWidget(QWidget):
         username = dlg.username.text().strip()
         password = dlg.password.text()
         if not username or not password:
-            QMessageBox.warning(self, "بيانات ناقصة", "اسم المستخدم وكلمة المرور مطلوبان.")
+            msg_warn(self, "بيانات ناقصة", "اسم المستخدم وكلمة المرور مطلوبان.")
             return
         if len(password) < 4:
-            QMessageBox.warning(self, "كلمة المرور", "كلمة المرور قصيرة جداً (4 أحرف على الأقل).")
+            msg_warn(self, "كلمة المرور", "كلمة المرور قصيرة جداً (4 أحرف على الأقل).")
             return
         try:
             create_user(self.con, username, password, dlg.full_name.text().strip(),
-                        dlg.role.currentText(), 1 if dlg.must_change.isChecked() else 0)
+                        dlg.role.currentData(), 1 if dlg.must_change.isChecked() else 0)
             self.con.commit()
             if not dlg.active.isChecked():
                 self.con.execute("UPDATE users SET active=0 WHERE username=?", (username,))
                 self.con.commit()
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "خطأ", f"تعذّر إنشاء المستخدم: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إنشاء المستخدم: {exc}")
             return
-        QMessageBox.information(self, "مستخدم", f"تم إنشاء المستخدم {username}.")
+        msg_info(self, "مستخدم", f"تم إنشاء المستخدم {username}.")
         self.refresh()
 
     def _on_edit(self):
@@ -311,17 +320,17 @@ class UsersWidget(QWidget):
             return
         new_username = dlg.username.text().strip()
         if not new_username:
-            QMessageBox.warning(self, "بيانات ناقصة", "اسم المستخدم مطلوب.")
+            msg_warn(self, "بيانات ناقصة", "اسم المستخدم مطلوب.")
             return
         clash = self.con.execute(
             "SELECT id FROM users WHERE username=? AND id<>?", (new_username, row["id"])).fetchone()
         if clash:
-            QMessageBox.warning(self, "اسم المستخدم", f"اسم المستخدم {new_username} مستخدم بالفعل — اختر اسماً آخر.")
+            msg_warn(self, "اسم المستخدم", f"اسم المستخدم {new_username} مستخدم بالفعل — اختر اسماً آخر.")
             return
         try:
             self.con.execute(
                 "UPDATE users SET username=?, full_name=?, role=?, must_change_password=?, active=? WHERE id=?",
-                (new_username, dlg.full_name.text().strip(), dlg.role.currentText(),
+                (new_username, dlg.full_name.text().strip(), dlg.role.currentData(),
                  1 if dlg.must_change.isChecked() else 0,
                  1 if dlg.active.isChecked() else 0, row["id"]))
             if dlg.password.text():
@@ -332,12 +341,12 @@ class UsersWidget(QWidget):
             self.con.commit()
         except Exception as exc:  # noqa: BLE001
             self.con.rollback()
-            QMessageBox.critical(self, "خطأ", f"تعذّر تعديل المستخدم: {exc}")
+            msg_error(self, "خطأ", f"تعذّر تعديل المستخدم: {exc}")
             return
         # إن غيّر المستخدم الحالي اسمه، يسري من تسجيل الدخول التالي
         if self.user and row["id"] == self.user.get("id"):
             self.user["username"] = new_username
-        QMessageBox.information(self, "مستخدم", "تم حفظ التعديلات.")
+        msg_info(self, "مستخدم", "تم حفظ التعديلات.")
         self.refresh()
 
     def _on_toggle(self):
@@ -347,12 +356,12 @@ class UsersWidget(QWidget):
         if not row:
             return
         if self.user and row["id"] == self.user.get("id"):
-            QMessageBox.warning(self, "تعطيل", "لا يمكنك تعطيل حسابك الحالي.")
+            msg_warn(self, "تعطيل", "لا يمكنك تعطيل حسابك الحالي.")
             return
         new_state = 0 if row["active"] else 1
         self.con.execute("UPDATE users SET active=? WHERE id=?", (new_state, row["id"]))
         self.con.commit()
-        QMessageBox.information(self, "مستخدم",
+        msg_info(self, "مستخدم",
                                 f"تم {'تفعيل' if new_state else 'تعطيل'} المستخدم {row['username']}.")
         self.refresh()
 
@@ -370,33 +379,34 @@ class UsersWidget(QWidget):
         form.addRow("كلمة المرور الجديدة:", pw1)
         form.addRow("تأكيد كلمة المرور:", pw2)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        arabic_button_box(buttons)
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         form.addWidget(buttons)
         if dlg.exec() != QDialog.Accepted:
             return
         if pw1.text() != pw2.text():
-            QMessageBox.warning(self, "كلمة المرور", "كلمتا المرور غير متطابقتين.")
+            msg_warn(self, "كلمة المرور", "كلمتا المرور غير متطابقتين.")
             return
         if len(pw1.text()) < 4:
-            QMessageBox.warning(self, "كلمة المرور", "كلمة المرور قصيرة جداً (4 أحرف على الأقل).")
+            msg_warn(self, "كلمة المرور", "كلمة المرور قصيرة جداً (4 أحرف على الأقل).")
             return
         self.con.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?",
                          (hash_pw(pw1.text()), row["id"]))
         self.con.commit()
-        QMessageBox.information(self, "كلمة المرور", "تم تغيير كلمة المرور.")
+        msg_info(self, "كلمة المرور", "تم تغيير كلمة المرور.")
         self.refresh()
 
     def _on_edit_role(self):
         if not self._need_perm():
             return
         roles = [r["name"] for r in self.con.execute("SELECT name FROM roles ORDER BY name")]
-        from PySide6.QtWidgets import QInputDialog
-        role, ok = QInputDialog.getItem(self, "تعديل صلاحيات دور", "اختر الدور:", roles, 0, False)
+        role, ok = pick_item(self, "تعديل صلاحيات دور", "اختر الدور:",
+                             [(role_name(r), r) for r in roles])
         if not ok or not role:
             return
         if role == "admin":
-            QMessageBox.information(self, "الدور", "دور المدير يملك كل الصلاحيات ولا تُعدَّل.")
+            msg_info(self, "الدور", "دور المدير يملك كل الصلاحيات ولا تُعدَّل.")
             return
         dlg = _RoleDialog(self.con, role, self)
         if dlg.exec() != QDialog.Accepted:
@@ -404,14 +414,13 @@ class UsersWidget(QWidget):
         self.con.execute("UPDATE roles SET permissions=? WHERE name=?",
                          (json.dumps(dlg.selected_permissions(), ensure_ascii=False), role))
         self.con.commit()
-        QMessageBox.information(self, "الدور", f"تم حفظ صلاحيات الدور {role}.")
+        msg_info(self, "الدور", f"تم حفظ صلاحيات الدور {role_name(role)}.")
         self.refresh()
 
     def _pick_role(self, title, label):
         """اختيار دور من القائمة، أو None إن ألغى المستخدم."""
-        from PySide6.QtWidgets import QInputDialog
         roles = [r["name"] for r in self.con.execute("SELECT name FROM roles ORDER BY name")]
-        role, ok = QInputDialog.getItem(self, title, label, roles, 0, False)
+        role, ok = pick_item(self, title, label, [(role_name(r), r) for r in roles])
         if not ok or not role:
             return None
         return role
@@ -424,40 +433,39 @@ class UsersWidget(QWidget):
             return
         name = dlg.name.text().strip()
         if not name:
-            QMessageBox.warning(self, "بيانات ناقصة", "اسم الدور مطلوب.")
+            msg_warn(self, "بيانات ناقصة", "اسم الدور مطلوب.")
             return
         exists = self.con.execute("SELECT name FROM roles WHERE name=?", (name,)).fetchone()
         if exists:
-            QMessageBox.warning(self, "الدور", f"الدور {name} موجود بالفعل — اختر اسماً آخر.")
+            msg_warn(self, "الدور", f"الدور {name} موجود بالفعل — اختر اسماً آخر.")
             return
         self.con.execute("INSERT INTO roles(name, permissions) VALUES(?, ?)",
                          (name, json.dumps(dlg.selected_permissions(), ensure_ascii=False)))
         self.con.commit()
-        QMessageBox.information(self, "الدور", f"تم إنشاء الدور {name}.")
+        msg_info(self, "الدور", f"تم إنشاء الدور {name}.")
         self.refresh()
 
     def _on_rename_role(self):
         if not self._need_perm():
             return
-        from PySide6.QtWidgets import QInputDialog
         role = self._pick_role("إعادة تسمية دور", "اختر الدور:")
         if not role:
             return
         if role in BUILTIN_ROLES:
-            QMessageBox.warning(self, "الدور", f"الدور {role} من الأدوار الأساسية ولا يمكن إعادة تسميته.")
+            msg_warn(self, "الدور", f"الدور {role_name(role)} من الأدوار الأساسية ولا يمكن إعادة تسميته.")
             return
-        new_name, ok = QInputDialog.getText(self, "إعادة تسمية دور", f"الاسم الجديد للدور {role}:")
+        new_name, ok = input_text(self, "إعادة تسمية دور", f"الاسم الجديد للدور {role_name(role)}:")
         if not ok:
             return
         new_name = (new_name or "").strip()
         if not new_name:
-            QMessageBox.warning(self, "بيانات ناقصة", "اسم الدور مطلوب.")
+            msg_warn(self, "بيانات ناقصة", "اسم الدور مطلوب.")
             return
         if new_name == role:
             return
         clash = self.con.execute("SELECT name FROM roles WHERE name=?", (new_name,)).fetchone()
         if clash:
-            QMessageBox.warning(self, "الدور", f"الدور {new_name} موجود بالفعل — اختر اسماً آخر.")
+            msg_warn(self, "الدور", f"الدور {new_name} موجود بالفعل — اختر اسماً آخر.")
             return
         try:
             self.con.execute("UPDATE roles SET name=? WHERE name=?", (new_name, role))
@@ -465,13 +473,13 @@ class UsersWidget(QWidget):
             self.con.commit()
         except Exception as exc:  # noqa: BLE001
             self.con.rollback()
-            QMessageBox.critical(self, "خطأ", f"تعذّر إعادة تسمية الدور: {exc}")
+            msg_error(self, "خطأ", f"تعذّر إعادة تسمية الدور: {exc}")
             return
         if self.user and self.user.get("role") == role:
             self.user["role"] = new_name
             self.set_user(self.user)
-        QMessageBox.information(
-            self, "الدور", f"تمت إعادة تسمية الدور {role} إلى {new_name}، ويسري فوراً على مستخدميه.")
+        msg_info(
+            self, "الدور", f"تمت إعادة تسمية الدور {role_name(role)} إلى {new_name}، ويسري فوراً على مستخدميه.")
         self.refresh()
 
     def _on_delete_role(self):
@@ -481,20 +489,19 @@ class UsersWidget(QWidget):
         if not role:
             return
         if role in BUILTIN_ROLES:
-            QMessageBox.warning(self, "الدور", f"الدور {role} من الأدوار الأساسية ولا يمكن حذفه.")
+            msg_warn(self, "الدور", f"الدور {role_name(role)} من الأدوار الأساسية ولا يمكن حذفه.")
             return
         assigned = self.con.execute(
             "SELECT COUNT(*) FROM users WHERE role=?", (role,)).fetchone()[0]
         if assigned:
-            QMessageBox.warning(
+            msg_warn(
                 self, "الدور",
-                f"لا يمكن حذف الدور {role} — ما زال {assigned} مستخدم مسند إليه. "
+                f"لا يمكن حذف الدور {role_name(role)} — ما زال {assigned} مستخدم مسند إليه. "
                 "انقل هؤلاء المستخدمين إلى دور آخر أولاً ثم أعد المحاولة.")
             return
-        answer = QMessageBox.question(self, "تأكيد الحذف", f"هل تريد حذف الدور {role}؟")
-        if answer != QMessageBox.Yes:
+        if not msg_confirm(self, "تأكيد الحذف", f"هل تريد حذف الدور {role_name(role)}؟"):
             return
         self.con.execute("DELETE FROM roles WHERE name=?", (role,))
         self.con.commit()
-        QMessageBox.information(self, "الدور", f"تم حذف الدور {role}.")
+        msg_info(self, "الدور", f"تم حذف الدور {role_name(role)}.")
         self.refresh()
