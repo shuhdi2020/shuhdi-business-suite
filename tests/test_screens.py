@@ -1145,6 +1145,53 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertNotIn("الشركة:", labels)
         dlg.close()
 
+    # -- 18د2. بطاقة الصنف: الكمية وحد إعادة الطلب فوق جنب الأسعار،
+    # والأسعار المشتقة مطوية — تبسيط 2026-12-10 بأمر شُهدي:
+    # «مفروض في شاشة الادخال تكون في الكميه و حد اعادة الطلب».
+    def test_product_card_qty_reorder_up_top_folded_prices(self):
+        from app.ui.inventory import ProductDialog
+        from PySide6.QtWidgets import QLabel, QDialog
+        dlg = ProductDialog(self.con, None)
+        dlg.show()
+        self.app.processEvents()
+        # كل الحقول موجودة — لا حذف لأي خانة ولا بيانات.
+        for attr in ("name", "barcode", "category", "unit", "buy", "sell",
+                     "dozen", "pack", "pack_qty", "wholesale", "qty", "reorder"):
+            self.assertTrue(hasattr(dlg, attr), attr)
+        labels = [w.text() for w in dlg.findChildren(QLabel)]
+        self.assertIn("السعر والمخزون", labels)
+        self.assertNotIn("المخزون", labels)
+        # الطيّة مقفولة افتراضياً، والكمية وحد الطلب ظاهران من أول نظرة.
+        self.assertFalse(dlg._fold_body.isVisible())
+        self.assertEqual(dlg._fold_btn.text(), "أسعار إضافية ▸")
+        self.assertTrue(dlg.qty.isVisibleTo(dlg))
+        self.assertTrue(dlg.reorder.isVisibleTo(dlg))
+        # بلا تمرير عمودي في بطاقة جديدة، وبلا تداخل بين الخانتين المتجاورتين.
+        self.assertEqual(dlg._scroll.verticalScrollBar().maximum(), 0)
+        self.assertFalse(dlg.buy.geometry().intersects(dlg.qty.geometry()))
+        self.assertFalse(dlg.sell.geometry().intersects(dlg.reorder.geometry()))
+        # الحساب الذكي يعمل حتى والطيّة مقفولة.
+        dlg.sell.setValue(300)
+        self.assertEqual(dlg.dozen.value(), 3600)
+        # فتح الطيّة يظهر الأسعار المشتقة، وإغلاقها يخفيها.
+        dlg._fold_btn.click()
+        self.assertTrue(dlg._fold_body.isVisible())
+        self.assertTrue(dlg.dozen.isVisibleTo(dlg))
+        self.assertEqual(dlg._fold_btn.text(), "أسعار إضافية ▾")
+        dlg._fold_btn.click()
+        self.assertFalse(dlg._fold_body.isVisible())
+        # الحفظ يحفظ الكمية وحد الطلب مع البطاقة.
+        dlg.name.setText("عدس")
+        dlg.qty.setValue(7)
+        dlg.reorder.setValue(3)
+        dlg._save()
+        self.assertEqual(dlg.result(), QDialog.Accepted)
+        row = self.con.execute(
+            "SELECT qty, reorder_level FROM products WHERE name='عدس'").fetchone()
+        self.assertEqual(row["qty"], 7)
+        self.assertEqual(row["reorder_level"], 3)
+        dlg.close()
+
     # -- 18د. الطباعة: حوار إعداد الصفحة عربي بالكامل --
     def test_page_setup_dialog_is_fully_arabic(self):
         from PySide6.QtCore import QTimer

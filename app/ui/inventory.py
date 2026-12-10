@@ -2,7 +2,7 @@
 """بطاقة الصنف — كما في نظام دلفي للتجارة: أسعار متعددة (قطاعي/دستة/عبوة/جملة)،
 عدد القطع في العبوة، نكهات لكل نكهة باركودها، وطباعة باركود.
 التنبيه بالألوان: الكمية عند حد الطلب أو تحته بالأحمر، والقريبة منه بالكهرماني."""
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
                                QDialog, QFormLayout, QHeaderView, QScrollArea)
 from PySide6.QtCore import Qt
@@ -26,12 +26,16 @@ class ProductDialog(QDialog):
         self.setMinimumWidth(520)
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
-        # المحتوى داخل منطقة تمرير، وزرا الحفظ/الطباعة مثبتان أسفل النافذة:
-        # على الشاشات القصيرة يتم التمرير للمحتوى ويبقى «حفظ» ظاهراً دائماً.
+        # المحتوى داخل منطقة تمرير كشبكة أمان للشاشات القصيرة فقط؛
+        # الترتيب الجديد (قسم «السعر والمخزون» + طيّة) يجعل البطاقة
+        # تتسع بلا تمرير على الشاشات العادية، وزرا الحفظ/الطباعة
+        # مثبتان أسفل النافذة دائماً.
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
+        self._scroll = scroll
         content = QWidget()
+        self._content = content
         clay = QVBoxLayout(content)
         clay.setSpacing(6)
         scroll.setWidget(content)
@@ -65,43 +69,13 @@ class ProductDialog(QDialog):
         form.addRow("الوحدة:", self.unit)
         clay.addLayout(form)
 
-        # --- الأسعار ---
-        clay.addWidget(section_label("الأسعار"))
-        form2 = QFormLayout()
+        # --- السعر والمخزون: صفان متوازيان يظهران من أول نظرة ---
+        # اليمين: سعر الشراء وسعر البيع. اليسار: الكمية الحالية وحد
+        # إعادة الطلب — أهم رقمين بعد السعر، كانا تحت التمرير في قسم
+        # «المخزون» فلا يظهران من أول نظرة.
+        clay.addWidget(section_label("السعر والمخزون"))
         self.buy = spin(p.get("purchase_price"))
         self.sell = spin(p.get("sale_price"))
-        self.dozen = spin(p.get("dozen_price"))
-        self.pack = spin(p.get("pack_price"))
-        self.wholesale = spin(p.get("wholesale_price"))
-        self.pack_qty = QDoubleSpinBox()
-        self.pack_qty.setRange(0, 10 ** 9)
-        self.pack_qty.setDecimals(0)
-        self.pack_qty.setValue(p.get("pack_qty") or 0)
-        form2.addRow("سعر الشراء:", self.buy)
-        form2.addRow("سعر البيع (قطاعي):", self.sell)
-        form2.addRow(f"سعر الدستة ({DOZEN_QTY} قطعة):", self.dozen)
-        form2.addRow("سعر العبوة:", self.pack)
-        form2.addRow("عدد القطع في العبوة:", self.pack_qty)
-        form2.addRow("سعر الجملة:", self.wholesale)
-        clay.addLayout(form2)
-        # الأسعار المشتقة ذكية: سعر الدستة = سعر البيع × 12، وسعر العبوة =
-        # سعر البيع × عدد القطع في العبوة — تُحسب تلقائياً لحظة كتابة سعر
-        # البيع، وإن عدّل المستخدم أحدها يدوياً يتوقف البرنامج عن حسابه
-        # في هذه النافذة ويحترم تعديله. سعر الجملة يدوي دائماً (لا معادلة له).
-        self._auto = False
-        self._dozen_touched = False
-        self._pack_touched = False
-        self.sell.valueChanged.connect(self._on_sell_changed)
-        self.pack_qty.valueChanged.connect(self._on_pack_qty_changed)
-        self.dozen.valueChanged.connect(self._on_dozen_edited)
-        self.pack.valueChanged.connect(self._on_pack_edited)
-        hint = QLabel("سعر الدستة وسعر العبوة يُحسبان تلقائياً من سعر البيع — ويمكنك تعديلهما يدوياً.")
-        hint.setStyleSheet(f"color: {COLORS['muted']}; font-size: 12px;")
-        clay.addWidget(hint)
-
-        # --- المخزون ---
-        clay.addWidget(section_label("المخزون"))
-        form3 = QFormLayout()
         self.qty = QDoubleSpinBox()
         self.qty.setRange(0, 10 ** 9)
         self.qty.setValue(p.get("qty") or 0)
@@ -110,9 +84,56 @@ class ProductDialog(QDialog):
         self.reorder = QDoubleSpinBox()
         self.reorder.setRange(0, 10 ** 9)
         self.reorder.setValue(p.get("reorder_level") or 0)
-        form3.addRow("الكمية الحالية:", self.qty)
-        form3.addRow("حد إعادة الطلب:", self.reorder)
-        clay.addLayout(form3)
+        grid = QGridLayout()
+        grid.addWidget(QLabel("سعر الشراء:"), 0, 0)
+        grid.addWidget(self.buy, 0, 1)
+        grid.addWidget(QLabel("الكمية الحالية:"), 0, 2)
+        grid.addWidget(self.qty, 0, 3)
+        grid.addWidget(QLabel("سعر البيع (قطاعي):"), 1, 0)
+        grid.addWidget(self.sell, 1, 1)
+        grid.addWidget(QLabel("حد إعادة الطلب:"), 1, 2)
+        grid.addWidget(self.reorder, 1, 3)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        # خانات الأسعار/المخزون جنب بعض في صفين: حدّ أدنى صغير للعرض
+        # حتى لا يتجاوز المحتوى عرض النافذة (تلميح العرض الافتراضي
+        # لخانة الأرقام 182px فيجعل الشبكة أعرض من النافذة ويظهر
+        # شريط تمرير أفقي ويُقصّ نص التصنيف).
+        for _w in (self.buy, self.sell, self.qty, self.reorder):
+            _w.setMinimumWidth(90)
+        clay.addLayout(grid)
+        # --- الأسعار الإضافية (مطوية افتراضياً) ---
+        # الأسعار المشتقة ذكية: سعر الدستة = سعر البيع × 12، وسعر العبوة =
+        # سعر البيع × عدد القطع في العبوة — تُحسب تلقائياً لحظة كتابة سعر
+        # البيع، وإن عدّل المستخدم أحدها يدوياً يتوقف البرنامج عن حسابه
+        # في هذه النافذة ويحترم تعديله. سعر الجملة يدوي دائماً (لا معادلة له).
+        # ولأنها تُحسب تلقائياً، لا داعي لعرضها كل مرة: تبقى خلف سطر واحد.
+        self.dozen = spin(p.get("dozen_price"))
+        self.pack = spin(p.get("pack_price"))
+        self.wholesale = spin(p.get("wholesale_price"))
+        self.pack_qty = QDoubleSpinBox()
+        self.pack_qty.setRange(0, 10 ** 9)
+        self.pack_qty.setDecimals(0)
+        self.pack_qty.setValue(p.get("pack_qty") or 0)
+        self._fold_btn = QPushButton("أسعار إضافية ▸")
+        self._fold_btn.setObjectName("ghost")
+        self._fold_btn.clicked.connect(self._toggle_fold)
+        clay.addWidget(self._fold_btn)
+        self._fold_body = QWidget()
+        form4 = QFormLayout(self._fold_body)
+        form4.addRow(f"سعر الدستة ({DOZEN_QTY} قطعة):", self.dozen)
+        form4.addRow("سعر العبوة:", self.pack)
+        form4.addRow("عدد القطع في العبوة:", self.pack_qty)
+        form4.addRow("سعر الجملة:", self.wholesale)
+        self._fold_body.setVisible(False)
+        clay.addWidget(self._fold_body)
+        self._auto = False
+        self._dozen_touched = False
+        self._pack_touched = False
+        self.sell.valueChanged.connect(self._on_sell_changed)
+        self.pack_qty.valueChanged.connect(self._on_pack_qty_changed)
+        self.dozen.valueChanged.connect(self._on_dozen_edited)
+        self.pack.valueChanged.connect(self._on_pack_edited)
 
         # --- النكهات (للصنف المحفوظ فقط) ---
         clay.addWidget(section_label("النكهات — لكل نكهة باركودها"))
@@ -139,6 +160,8 @@ class ProductDialog(QDialog):
             self._refresh_flavors()
         else:
             clay.addWidget(QLabel("احفظ الصنف أولاً، ثم أضف نكهاته من التعديل."))
+        # أي مساحة زائدة عمودياً تذهب هنا، لا إلى تمديد الخانات.
+        clay.addStretch(1)
 
         # --- أزرار (مثبتة أسفل النافذة دائماً، خارج منطقة التمرير) ---
         lay.addWidget(scroll, 1)
@@ -152,19 +175,34 @@ class ProductDialog(QDialog):
         b_print.clicked.connect(self._print_barcode)
         brow.addWidget(b_print)
         lay.addLayout(brow)
-        # ارتفاع النافذة لا يتجاوز الشاشة أبداً: على الشاشات القصيرة تصغر
-        # النافذة ويتولى التمرير باقي المحتوى، وزر «حفظ» يبقى ظاهراً.
+        self._fit_height()
+        # Enter ينقّل بين الخانات الظاهرة وآخر خانة تحفظ — بلا فأرة
+        # (التصنيف قائمة، يُتخطى). الخانات المطوية لها سلسلتها الخاصة
+        # وتنتهي بالرجوع إلى الكمية، فلا يتوقف Enter عند خانة مخفية.
+        chain_enter([self.name, self.barcode, self.unit, self.buy, self.sell,
+                     self.qty, self.reorder],
+                    final=self._save)
+        chain_enter([self.dozen, self.pack, self.pack_qty, self.wholesale],
+                    final=lambda: self.qty.setFocus())
+        if product:
+            chain_enter([self.flav_name, self.flav_code], final=self._add_flavor)
+
+    def _fit_height(self):
+        """ارتفاع النافذة بحسب محتواها، ولا يتجاوز الشاشة أبداً:
+        على الشاشات القصيرة تصغر النافذة ويتولى التمرير باقي
+        المحتوى، وزر «حفظ» يبقى ظاهراً."""
         try:
             avail_h = self.screen().availableGeometry().height()
         except Exception:
             avail_h = 800
-        self.resize(560, max(420, min(720, avail_h - 60)))
-        # Enter ينقّل بين الخانات وآخر خانة تحفظ — بلا فأرة (التصنيف قائمة، يُتخطى)
-        chain_enter([self.name, self.barcode, self.unit, self.buy, self.sell,
-                     self.dozen, self.pack, self.pack_qty, self.wholesale, self.qty, self.reorder],
-                    final=self._save)
-        if product:
-            chain_enter([self.flav_name, self.flav_code], final=self._add_flavor)
+        need = self._content.layout().totalMinimumSize().height() + 120
+        self.resize(560, max(420, min(need, avail_h - 60)))
+
+    def _toggle_fold(self):
+        open_ = not self._fold_body.isVisible()
+        self._fold_body.setVisible(open_)
+        self._fold_btn.setText("أسعار إضافية ▾" if open_ else "أسعار إضافية ▸")
+        self._fit_height()
 
     def _set_auto(self, box, value):
         """يضبط قيمة مشتقة برمجياً دون اعتبارها تعديلاً يدوياً من المستخدم."""
