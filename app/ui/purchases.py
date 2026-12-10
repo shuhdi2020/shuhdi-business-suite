@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """فواتير الشراء عبر services.create_purchase: مورد، أصناف، خصم ومصاريف، نقدي/آجل/جزئي."""
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox)
+                               QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox,
+                               QFrame, QScrollArea, QMainWindow)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from ..config import BASE_CURRENCY, currency_decimals, COLORS
@@ -9,7 +10,8 @@ from ..database import get_setting
 from ..services import create_purchase
 from .theme import (fmt_money, fmt_amount, fmt_qty, section_label, align_numbers, fit_table,
                       chain_enter, input_number, msg_error, msg_info, msg_warn,
-                      arabic_button_box)
+                      arabic_button_box, toolbar_icon)
+from .flowlayout import FlowLayout
 
 
 def _payment_type_for(paid, total):
@@ -89,16 +91,55 @@ class PurchasesPage(QWidget):
         super().__init__(parent)
         self.con, self.user = con, user
         self.lines = {}  # product_id -> {name, price, qty}
-        lay = QVBoxLayout(self)
+        # الرجوع للقائمة الرئيسية: تضبطه نافذة المشتريات المستقلة على
+        # إغلاقها؛ بلا نافذة يبقى الزر بلا أثر (اختبارات الصفحة منفردة).
+        self.on_exit = None
+        self._paid_touched = False
+        self._auto_paid = False
+        # نفس هيكل نقطة البيع تماماً (أمر شُهدي 2026-12-10: «مفروض تكون
+        # نفس شاشة البيع والاختلاف بس دي مشتريات وديل بيع»): المحتوى في
+        # منطقة تمرير، ولوحة الإجماليات ثابتة خارجها على اليسار — بلا
+        # تداخل مستطيل المورد مع ما تحته.
+        content = QWidget()
+        lay = QVBoxLayout(content)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
-        title = QLabel("المشتريات"); title.setObjectName("title"); lay.addWidget(title)
+        title_row = QHBoxLayout()
+        title = QLabel("المشتريات"); title.setObjectName("title")
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        self._exit_btn = QPushButton(toolbar_icon("undo", color=COLORS["navy"]),
+                                     "رجوع للقائمة الرئيسية")
+        self._exit_btn.setObjectName("ghost")
+        self._exit_btn.setToolTip("العودة للقائمة الرئيسية")
+        self._exit_btn.clicked.connect(self._exit_purchases)
+        title_row.addWidget(self._exit_btn)
+        lay.addLayout(title_row)
 
-        top = QHBoxLayout()
+        # رأس فاتورة الشراء — إطار بعنوان داخلي (لا عنوان على الحد) وصف
+        # واحد: المورد + البحث — مثل رأس فاتورة البيع.
+        head_box = QFrame()
+        head_box.setStyleSheet(
+            f"QFrame {{ background: white; border: 1px solid {COLORS['royal']}; border-radius: 4px; }}")
+        head_outer = QVBoxLayout(head_box)
+        head_outer.setContentsMargins(10, 8, 10, 10)
+        head_outer.setSpacing(8)
+        head_title = QLabel("بيانات فاتورة الشراء")
+        head_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        head_outer.addWidget(head_title)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(QLabel("المورد:"))
+        self.supplier = QComboBox()
+        head.addWidget(self.supplier, 2)
+        head.addWidget(QLabel("ابحث:"))
         self.search = QLineEdit(); self.search.setPlaceholderText("ابحث عن صنف بالاسم أو الباركود…")
         self.search.returnPressed.connect(self._search)
+        head.addWidget(self.search, 2)
         b = QPushButton("بحث"); b.clicked.connect(self._search)
-        top.addWidget(self.search); top.addWidget(b); lay.addLayout(top)
+        head.addWidget(b)
+        head_outer.addLayout(head)
+        lay.addWidget(head_box)
 
         self.results = QTableWidget(0, 4)
         self.results.setHorizontalHeaderLabels(["الصنف", "الباركود", "سعر الشراء", "الكمية الحالية"])
@@ -113,65 +154,93 @@ class PurchasesPage(QWidget):
         lay.addWidget(section_label("أصناف الفاتورة (انقر مرتين على الكمية أو السعر للتعديل):"))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["الصنف", "سعر الشراء", "الكمية", "الإجمالي", ""])
-        self.table.setMaximumHeight(220)
+        self.table.setMinimumHeight(180)
+        self.table.setMaximumHeight(300)
         self.table.cellDoubleClicked.connect(self._edit_line)
         lay.addWidget(self.table)
-
-        # صفان بدل صف واحد طويل: المورد، ثم الخصم والمصاريف والمدفوع —
-        # حتى لا يتجاوز عرض الصف الشاشة الضيقة
-        form = QVBoxLayout()
-        form1 = QHBoxLayout()
-        self.supplier = QComboBox()
-        form1.addWidget(QLabel("المورد:")); form1.addWidget(self.supplier, 1)
-        form.addLayout(form1)
-        form2 = QHBoxLayout()
-        self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setPrefix("خصم: ")
-        self.discount.setMaximumWidth(170)
-        self.discount.valueChanged.connect(self._recalc)
-        self.expenses = QDoubleSpinBox(); self.expenses.setRange(0, 10**9); self.expenses.setPrefix("مصاريف: ")
-        self.expenses.setMaximumWidth(170)
-        self.expenses.valueChanged.connect(self._recalc)
-        self.paid = QDoubleSpinBox(); self.paid.setRange(0, 10**9); self.paid.setPrefix("المدفوع: ")
-        self.paid.setMaximumWidth(170)
-        self.paid.valueChanged.connect(self._recalc)
-        form2.addWidget(self.discount); form2.addWidget(self.expenses)
-        form2.addWidget(self.paid); form2.addStretch()
-        form.addLayout(form2)
-        lay.addLayout(form)
-
-        # الإجماليات: التسمية فوق الرقم لكلٍّ منهما (مثل نقطة البيع) — حتى لا
-        # يتداخل «الإجمالي» الكبير مع «المتبقي» مهما طال الرقم أو كبر الخط.
-        tot = QHBoxLayout()
-        tot.setSpacing(24)
-        total_col = QVBoxLayout(); total_col.setSpacing(0)
-        total_cap = QLabel("الإجمالي"); total_cap.setObjectName("cardLabel")
-        total_col.addWidget(total_cap)
-        self.total_big = QLabel(fmt_money(0, self._cur())); self.total_big.setObjectName("cardValue")
-        self.total_big.setWordWrap(True)
-        total_col.addWidget(self.total_big)
-        remain_col = QVBoxLayout(); remain_col.setSpacing(0)
-        remain_cap = QLabel("المتبقي"); remain_cap.setObjectName("cardLabel")
-        remain_col.addWidget(remain_cap)
-        self.remain_amt = QLabel(fmt_money(0, self._cur()))
-        self.remain_amt.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {COLORS['navy']};")
-        self.remain_amt.setWordWrap(True)
-        remain_col.addWidget(self.remain_amt)
-        tot.addLayout(total_col); tot.addLayout(remain_col); tot.addStretch()
-        lay.addLayout(tot)
-
-        btns = QHBoxLayout()
-        b_ok = QPushButton("اعتماد فاتورة الشراء"); b_ok.setObjectName("gold"); b_ok.clicked.connect(self._confirm)
-        b_cl = QPushButton("مسح"); b_cl.setObjectName("ghost"); b_cl.clicked.connect(self._clear)
-        btns.addWidget(b_ok); btns.addWidget(b_cl); btns.addStretch()
-        lay.addLayout(btns)
 
         lay.addWidget(section_label("آخر فواتير الشراء:"))
         self.hist = QTableWidget(0, 5)
         self.hist.setHorizontalHeaderLabels(["الرقم", "التاريخ", "المورد", "الإجمالي", "المتبقي"])
         self.hist.setMaximumHeight(200)
         lay.addWidget(self.hist)
+
+        # لوحة الإجماليات — نفس لوحة نقطة البيع: خصم ومصاريف فوق،
+        # الإجمالي النهائي، المدفوع نقداً، المتبقي، ثم الاعتماد والمسح.
+        totals_box = QFrame()
+        totals_box.setObjectName("totalsPanel")
+        totals_box.setStyleSheet(
+            f"QFrame#totalsPanel {{ background: white; border: 1px solid {COLORS['royal']}; border-radius: 4px; }}")
+        totals = QVBoxLayout(totals_box)
+        totals.setSpacing(6)
+        self.discount = QDoubleSpinBox(); self.discount.setRange(0, 10**9); self.discount.setDecimals(currency_decimals(self._cur())); self.discount.setPrefix("خصم: ")
+        self.discount.valueChanged.connect(self._recalc)
+        totals.addWidget(self.discount)
+        self.expenses = QDoubleSpinBox(); self.expenses.setRange(0, 10**9); self.expenses.setDecimals(currency_decimals(self._cur())); self.expenses.setPrefix("مصاريف: ")
+        self.expenses.valueChanged.connect(self._recalc)
+        totals.addWidget(self.expenses)
+        total_box = QFrame()
+        total_box.setStyleSheet(f"background: {COLORS['navy']}; border-radius: 3px;")
+        tb_lay = QVBoxLayout(total_box)
+        tb_lay.setContentsMargins(8, 6, 8, 6)
+        tb_lay.setSpacing(0)
+        total_cap = QLabel("الإجمالي النهائي")
+        total_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['gold_light']};")
+        tb_lay.addWidget(total_cap)
+        self.total_big = QLabel(fmt_money(0, self._cur())); self.total_big.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['gold_light']};")
+        self.total_big.setWordWrap(True)
+        tb_lay.addWidget(self.total_big)
+        totals.addWidget(total_box)
+        paid_lbl = QLabel("المدفوع نقداً")
+        paid_lbl.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {COLORS['green']};")
+        totals.addWidget(paid_lbl)
+        self.paid = QDoubleSpinBox()
+        self.paid.setRange(0, 10**9); self.paid.setDecimals(currency_decimals(self._cur()))
+        self.paid.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {COLORS['green']}; background: {COLORS['green_bg']}; border: 2px solid {COLORS['green']};")
+        self.paid.valueChanged.connect(self._on_paid_changed)
+        totals.addWidget(self.paid)
+        # Enter: الخصم → المصاريف → المدفوع → اعتماد الفاتورة — بلا فأرة
+        chain_enter([self.discount, self.expenses, self.paid], final=self._confirm)
+        self._remain_box = QFrame()
+        self._remain_box.setStyleSheet("background: white; border-radius: 3px;")
+        rb_lay = QVBoxLayout(self._remain_box)
+        rb_lay.setContentsMargins(6, 4, 6, 4)
+        rb_lay.setSpacing(0)
+        self.remain_cap = QLabel("المتبقي")
+        self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['navy']};")
+        rb_lay.addWidget(self.remain_cap)
+        self.remain_amt = QLabel(fmt_money(0, self._cur()))
+        self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']};")
+        self.remain_amt.setWordWrap(True)
+        rb_lay.addWidget(self.remain_amt)
+        totals.addWidget(self._remain_box)
+        actions = FlowLayout()
+        b_ok = QPushButton("اعتماد فاتورة الشراء"); b_ok.setObjectName("gold"); b_ok.clicked.connect(self._confirm)
+        actions.addWidget(b_ok)
+        b_cl = QPushButton("مسح"); b_cl.setObjectName("ghost"); b_cl.clicked.connect(self._clear)
+        actions.addWidget(b_cl)
+        totals.addLayout(actions)
+        totals.addStretch()
+        totals_box.setFixedWidth(350)
+        self.totals_box = totals_box
+
+        outer = QScrollArea()
+        outer.setWidget(content)
+        outer.setWidgetResizable(True)
+        outer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.setFrameShape(QScrollArea.NoFrame)
+        self._outer_scroll = outer
+        page_lay = QHBoxLayout(self)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        page_lay.setSpacing(6)
+        page_lay.addWidget(outer, 1)
+        page_lay.addWidget(totals_box)
         self.refresh()
         self._recalc()  # الإجمالي/المتبقي بصيغة العملة من أول فتح — لا «0.000» بلا عملة
+
+    def _exit_purchases(self):
+        if self.on_exit is not None:
+            self.on_exit()
 
     def set_user(self, user):
         self.user = user
@@ -272,13 +341,46 @@ class PurchasesPage(QWidget):
         subtotal = sum(it["price"] * it["qty"] for it in self.lines.values())
         return max(0.0, subtotal - self.discount.value() + self.expenses.value())
 
+    def _on_paid_changed(self):
+        """أي تغيير في المدفوع من الكاشير يوقف الملء التلقائي لهذه
+        الفاتورة — مثل نقطة البيع تماماً."""
+        if not self._auto_paid:
+            self._paid_touched = True
+        self._recalc()
+
     def _recalc(self):
         total = self._totals()
+        # الملء الذكي للمدفوع: ما لم يلمسه الكاشير، المدفوع = الإجمالي
+        # دائماً (شراء نقدي عادي بلا كتابة إطلاقاً)؛ وإن صار الإجمالي
+        # صفراً (فاتورة فارغة) عاد المدفوع صفراً.
+        if not self._paid_touched:
+            target = total if total > 0 else 0
+            if self.paid.value() != target:
+                self._auto_paid = True
+                self.paid.blockSignals(True)
+                self.paid.setValue(target)
+                self.paid.blockSignals(False)
+                self._auto_paid = False
+        paid = self.paid.value()
         self.total_big.setText(fmt_money(total, self._cur()))
-        self.remain_amt.setText(fmt_money(total - min(self.paid.value(), total), self._cur()))
+        if total > 0 and paid > total:
+            self.remain_cap.setText("الباقي للمورد")
+            self.remain_amt.setText(fmt_money(paid - total, self._cur()))
+            self._remain_box.setStyleSheet(f"background: {COLORS['green_bg']}; border-radius: 3px;")
+            self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['green']};")
+            self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['green']};")
+        else:
+            remaining = max(0.0, total - paid)
+            self.remain_cap.setText("المتبقي")
+            self.remain_amt.setText(fmt_money(remaining, self._cur()))
+            self._remain_box.setStyleSheet("background: white; border-radius: 3px;")
+            self.remain_cap.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['navy']};")
+            self.remain_amt.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {COLORS['navy']};")
 
     def _clear(self):
-        self.lines.clear(); self.discount.setValue(0); self.expenses.setValue(0); self.paid.setValue(0); self._render()
+        self.lines.clear(); self.discount.setValue(0); self.expenses.setValue(0); self.paid.setValue(0)
+        self._paid_touched = False
+        self._render()
 
     def _confirm(self):
         if not self.lines:
@@ -303,3 +405,51 @@ class PurchasesPage(QWidget):
             return
         msg_info(self, "تم الشراء", f"تم اعتماد فاتورة الشراء {number} بنجاح.")
         self._clear(); self.refresh()
+
+
+class PurchasesWindow(QMainWindow):
+    """نافذة المشتريات المستقلة — نفس نافذة نقطة البيع تماماً: الشاشة
+    كلها للمشتريات وخصائصها فقط، من أعلى الشاشة لأسفلها: بلا قائمة
+    جانبية وبلا شريط قوائم وبلا شريط حالة. والرجوع يعيد القائمة
+    الرئيسية. (أمر شُهدي 2026-12-10: «مفروض تكون نفس شاشة البيع».)"""
+
+    def __init__(self, con, user=None, return_to=None, parent=None):
+        super().__init__(parent)
+        self._return_to = return_to
+        self._app_exiting = False
+        self.setWindowTitle("المشتريات — التاجر")
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.resize(1280, 800)
+        self._page = PurchasesPage(con, user)
+        self._page.on_exit = self.close
+        self.setCentralWidget(self._page)
+
+    @property
+    def page(self):
+        return self._page
+
+    def show_standalone(self):
+        """إظهار نافذة المشتريات مملوءة الشاشة مع إخفاء النافذة الرئيسية مؤقتاً."""
+        if self._return_to is not None:
+            self._return_to.hide()
+        self._page.refresh()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        if self._app_exiting:
+            event.accept()
+            return
+        # إغلاق عادي (زر رجوع أو ×): إخفاء وإعادة النافذة الرئيسية — لا إتلاف.
+        event.ignore()
+        self.hide()
+        if self._return_to is not None:
+            self._return_to.show()
+            self._return_to.raise_()
+            self._return_to.activateWindow()
+
+    def force_close(self):
+        """إغلاق حقيقي عند خروج التطبيق كاملاً."""
+        self._app_exiting = True
+        self.close()

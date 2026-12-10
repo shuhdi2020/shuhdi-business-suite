@@ -14,7 +14,7 @@ import math
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox,
                                QTextBrowser, QDialog, QGridLayout, QScrollArea, QMainWindow,
-                               QCompleter, QDialogButtonBox, QFormLayout, QGroupBox, QFrame)
+                               QCompleter, QDialogButtonBox, QFormLayout, QFrame)
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QShortcut, QKeySequence
 from shiboken6 import delete as _delete_cpp
@@ -147,38 +147,53 @@ class POSPage(QWidget):
             tb.addWidget(b)
         lay.addLayout(tb)
 
-        # رأس الفاتورة — صندوق منظم
-        head_box = QGroupBox("بيانات الفاتورة")
-        head = QGridLayout(head_box)
-        head.setSpacing(8)
+        # رأس الفاتورة — إطار بعنوان داخلي (لا عنوان على الحد: كان يتداخل
+        # مع شريط الأدوات فوقه) وحقول بعرض محدود لا تتمدد (كانت عريضة
+        # وشينة) — أمر شُهدي 2026-12-10: «بنفس تنسيق الجهة اليسرى مظبوط».
+        head_box = QFrame()
+        head_box.setStyleSheet(
+            f"QFrame {{ background: white; border: 1px solid {COLORS['royal']}; border-radius: 4px; }}")
+        head_outer = QVBoxLayout(head_box)
+        head_outer.setContentsMargins(10, 8, 10, 10)
+        head_outer.setSpacing(8)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        head_title = QLabel("بيانات الفاتورة")
+        head_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {COLORS['navy']};")
+        title_row.addWidget(head_title)
+        title_row.addStretch(1)
+        # نوع البيع شارة في صف العنوان — لا تأكل عرض صف الحقول (كان
+        # يضيق الصف 114 بكسل فيضغط الحقول عند 1024).
         self.sale_kind = QLabel("مبيعات نقدية")
         self.sale_kind.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['royal']};")
-        head.addWidget(self.sale_kind, 0, 0)
-        head.addWidget(QLabel("العميل:"), 0, 1)
+        title_row.addWidget(self.sale_kind)
+        head_outer.addLayout(title_row)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(QLabel("العميل:"))
         self.customer_edit = QLineEdit()
         self.customer_edit.setPlaceholderText("اسم العميل…")
         self.customer_edit.textChanged.connect(self._on_customer_text)
         # Enter في العميل ينزل للقارئ مباشرة — بلا فأرة
         self.customer_edit.returnPressed.connect(lambda: self.barcode.setFocus())
-        head.addWidget(self.customer_edit, 0, 2)
+        head.addWidget(self.customer_edit, 2)
         self.customer_id = None
-        head.addWidget(QLabel("ملاحظات:"), 0, 3)
+        head.addWidget(QLabel("ملاحظات:"))
         self.note = QLineEdit()
         self.note.returnPressed.connect(lambda: self.barcode.setFocus())
-        head.addWidget(self.note, 0, 4)
+        head.addWidget(self.note, 2)
+        head.addWidget(QLabel("القارئ:"))
+        self.barcode = QLineEdit()
+        self.barcode.setPlaceholderText("باركود…")
+        self.barcode.returnPressed.connect(self._scan_barcode)
+        head.addWidget(self.barcode, 2)
+        head_outer.addLayout(head)
         # تحذير الدين القديم: يظهر فور اختيار عميل عليه دين — قبل البيع.
         self.debt_label = QLabel("")
         self.debt_label.setWordWrap(True)
         self.debt_label.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLORS['red']};")
         self.debt_label.hide()
-        head.addWidget(self.debt_label, 1, 0, 1, 2)
-        head.addWidget(QLabel("القارئ:"), 1, 2)
-        self.barcode = QLineEdit()
-        self.barcode.setPlaceholderText("باركود…")
-        self.barcode.returnPressed.connect(self._scan_barcode)
-        head.addWidget(self.barcode, 1, 3, 1, 2)
-        head.setColumnStretch(2, 2)
-        head.setColumnStretch(4, 2)
+        head_outer.addWidget(self.debt_label)
         lay.addWidget(head_box)
 
         # جدول أصناف الفاتورة (أعمدة دلفي التسعة)

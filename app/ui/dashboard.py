@@ -273,8 +273,8 @@ class DashboardPage(QWidget):
         self.refresh()
     def _go_purchases(self):
         win = self.window()
-        if win is not None and hasattr(win, "show_page"):
-            win.show_page("المشتريات")
+        if win is not None and hasattr(win, "open_purchases_window"):
+            win.open_purchases_window()
     def _go_new_product(self):
         win = self.window()
         if win is not None and hasattr(win, "show_page"):

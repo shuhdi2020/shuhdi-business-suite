@@ -6,8 +6,8 @@
 
 يفحص:
 1. استيراد كل وحدات الصفحات استيراداً ثابتاً (كما في main_window).
-2. بناء النافذة الرئيسية كاملة وكل صفحاتها الإحدى عشرة دون أي صفحة بديلة،
-   ونقطة البيع نافذة مستقلة تملأ الشاشة وحدها.
+2. بناء النافذة الرئيسية كاملة وكل صفحاتها العشر دون أي صفحة بديلة،
+   ونقطة البيع والمشتريات نافذتان مستقلتان تملآن الشاشة وحدهما.
 3. بناء كل صفحة على حدة واستدعاء refresh() دون استثناء.
 4. تدفق نقطة البيع الأساسي (إضافة صنف للسلة + الإجماليات) دون اعتماد البيع.
 5. بطاقة العميل: حفظ عميل بحقول دلفي كاملة (الهاتف يُحفظ بصفره الأول،
@@ -76,15 +76,19 @@ class ScreensSmokeTestCase(unittest.TestCase):
         from app.ui.main_window import MainWindow
         win = MainWindow(self.con, dict(ADMIN))
         self.assertFalse(hasattr(win, "nav"), "القائمة الجانبية المخفية أُزيلت")
-        self.assertEqual(win.stack.count(), 11)
-        expected = ["الشاشة الرئيسية", "المشتريات", "بطاقة صنف", "بطاقة عميل",
+        self.assertEqual(win.stack.count(), 10)
+        expected = ["الشاشة الرئيسية", "بطاقة صنف", "بطاقة عميل",
                     "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
                     "المستخدمون والصلاحيات", "الإعدادات"]
         self.assertEqual(win._order, expected)
         self.assertNotIn("نقطة بيع", win.pages, "نقطة البيع نافذة مستقلة لا صفحة")
-        # نقطة البيع في القائمة الجانبية عنصر نافذة (العلامة -1) باختصار Alt+2
+        self.assertNotIn("المشتريات", win.pages, "المشتريات نافذة مستقلة لا صفحة")
+        # نقطة البيع والمشتريات في القائمة الجانبية عنصرا نافذتين
+        # (العلامتان -1 و -2) باختصاري Alt+2 و Alt+3
         self.assertIn(-1, win._nav_map)
+        self.assertIn(-2, win._nav_map)
         self.assertEqual(win._page_shortcuts.get("نقطة بيع"), "Alt+2")
+        self.assertEqual(win._page_shortcuts.get("المشتريات"), "Alt+3")
         for title in expected:
             page = win.pages[title]
             self.assertIsNotNone(page)
@@ -97,7 +101,8 @@ class ScreensSmokeTestCase(unittest.TestCase):
             self.assertIn(name, menus)
         for name in ("المعاملات المالية", "القوائم", "بنود العمل"):
             self.assertNotIn(name, menus)
-        # القائمة الجانبية: عنصر واحد لكل صفحة من الصفحات الاثنتي عشرة — بلا تكرار
+        # القائمة الجانبية: عنصر واحد لكل صفحة من الصفحات العشر + عنصرا
+        # النافذتين المستقلتين (البيع والمشتريات) — بلا تكرار
         from PySide6.QtWidgets import QToolBar
         self.assertEqual(len(win.findChildren(QToolBar)), 0)
         nav = win._nav_list
@@ -375,6 +380,73 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(win.isVisible())
         self.assertTrue(ret2.isHidden())
+        win.close()
+
+    # -- 4خ. المشتريات نافذة مستقلة مثل البيع — نفس الهيكل: رأس الفاتورة
+    # ولوحة الإجماليات الثابتة؛ ومستطيل المورد لا يتداخل مع ما تحته.
+    def test_purchases_standalone_window(self):
+        from app.ui.main_window import MainWindow
+        from PySide6.QtWidgets import QListWidget, QMenuBar, QStatusBar, QPushButton
+        from PySide6.QtCore import QPoint, QRect
+        self.con.execute("INSERT INTO suppliers(name) VALUES('مورد اختبار')")
+        sup_id = self.con.execute("SELECT id FROM suppliers WHERE name='مورد اختبار'").fetchone()["id"]
+        win = MainWindow(self.con, dict(ADMIN))
+        win.show()
+        win.open_purchases_window()
+        pur_win = win._purchases_window
+        self.assertIsNotNone(pur_win)
+        self.assertTrue(win.isHidden(), "النافذة الرئيسية يجب أن تُخفى خلف المشتريات")
+        self.assertTrue(pur_win.isVisible())
+        self.assertIs(pur_win.centralWidget(), pur_win.page)
+        self.assertIn("المشتريات", pur_win.windowTitle())
+        self.assertEqual(pur_win.findChildren(QListWidget), [])
+        self.assertEqual(pur_win.findChildren(QMenuBar), [])
+        self.assertEqual(pur_win.findChildren(QStatusBar), [])
+        self.assertIn("رجوع", pur_win.page._exit_btn.text())
+        pur_win.showNormal()
+        pur_win.resize(1366, 768)
+        pur_win.show()
+        self.app.processEvents()
+        pur = pur_win.page
+        # زر الاعتماد ظاهر داخل النافذة بلا تمرير
+        btns = [b for b in pur.totals_box.findChildren(QPushButton)
+                if "اعتماد فاتورة الشراء" in b.text()]
+        self.assertEqual(len(btns), 1)
+        bottom = btns[0].mapTo(pur_win, QPoint(0, btns[0].height())).y()
+        self.assertLessEqual(bottom, pur_win.height())
+        # مستطيل المورد لا يتداخل مع جدول نتائج البحث تحته
+        g1 = QRect(pur.supplier.mapToGlobal(pur.supplier.rect().topLeft()),
+                   pur.supplier.rect().size())
+        g2 = QRect(pur.results.mapToGlobal(pur.results.rect().topLeft()),
+                   pur.results.rect().size())
+        self.assertFalse(g1.intersects(g2))
+        # شراء حقيقي: إضافة صنف + اعتماد فاتورة
+        pur._search()
+        self.app.processEvents()
+        self.assertGreaterEqual(pur.results.rowCount(), 1)
+        pur._add_from_results(0, 0)
+        self.assertEqual(pur.total_big.text(), "100")
+        self.assertEqual(pur.paid.value(), 100)  # المدفوع يُملأ تلقائياً كالبيع
+        import app.ui.purchases as pur_mod
+        orig_info = pur_mod.msg_info
+        pur_mod.msg_info = lambda *a, **k: None
+        try:
+            btns[0].click()
+            self.app.processEvents()
+        finally:
+            pur_mod.msg_info = orig_info
+        self.assertEqual(self.con.execute(
+            "SELECT COUNT(*) FROM purchase_invoices").fetchone()[0], 1)
+        self.assertEqual(self.con.execute(
+            "SELECT qty FROM products WHERE id=?", (self.pid,)).fetchone()[0], 11)
+        # الرجوع يعيد القائمة الرئيسية؛ وعنصر القائمة يفتح النافذة نفسها
+        pur._exit_btn.click()
+        self.app.processEvents()
+        self.assertTrue(win.isVisible())
+        self.assertTrue(pur_win.isHidden())
+        win._nav_list.setCurrentRow(win._nav_map.index(-2))
+        self.app.processEvents()
+        self.assertTrue(pur_win.isVisible())
         win.close()
 
     # -- 4و. الكميات بلا «.0»: 5.0 ← «5» في جدول المخزون (أمر شُهدي 2026-12-09).
@@ -1175,7 +1247,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertGreater(dark_top, 0)
         chart.close()
 
-    # -- 20. الملاءمة: كل الصفحات الـ12 تظهر كاملة بعرض 1024 بلا قص أفقي --
+    # -- 20. الملاءمة: كل الصفحات الـ10 تظهر كاملة بعرض 1024 بلا قص أفقي --
     def test_all_pages_fit_at_1024(self):
         from app.ui.main_window import MainWindow
         from PySide6.QtWidgets import QScrollArea
@@ -1183,7 +1255,7 @@ class ScreensSmokeTestCase(unittest.TestCase):
         win.resize(1024, 768)
         win.show()
         self.app.processEvents()
-        titles = ["الشاشة الرئيسية", "المشتريات", "بطاقة صنف", "بطاقة عميل",
+        titles = ["الشاشة الرئيسية", "بطاقة صنف", "بطاقة عميل",
                   "الجرد", "الصندوق والمصروفات", "التقارير", "الأصول", "الموظفون",
                   "المستخدمون والصلاحيات", "الإعدادات"]
         for title in titles:
@@ -1221,6 +1293,24 @@ class ScreensSmokeTestCase(unittest.TestCase):
         pos = pos_win.page
         for sa in pos.findChildren(QScrollArea):
             self.assertEqual(sa.horizontalScrollBar().maximum(), 0, "نقطة بيع")
+        pos_win.close()
+        # المشتريات نافذة مستقلة: نفس فحص الملاءمة عند 1024 — ومستطيل
+        # المورد لا يتداخل مع ما تحته (شكوى شُهدي 2026-12-10)
+        win.open_purchases_window()
+        pur_win = win._purchases_window
+        pur_win.showNormal()
+        pur_win.resize(1024, 768)
+        pur_win.show()
+        self.app.processEvents()
+        pur = pur_win.page
+        for sa in pur.findChildren(QScrollArea):
+            self.assertEqual(sa.horizontalScrollBar().maximum(), 0, "المشتريات")
+        from PySide6.QtCore import QRect
+        sup = pur.supplier
+        below = pur.results
+        g1 = QRect(sup.mapToGlobal(sup.rect().topLeft()), sup.rect().size())
+        g2 = QRect(below.mapToGlobal(below.rect().topLeft()), below.rect().size())
+        self.assertFalse(g1.intersects(g2), "مستطيل المورد يتداخل مع جدول النتائج")
         win.close()
 
     # -- 22. الاختصارات كلها شغالة فعلاً: ضغطة المفتاح نفسها تنفذ الفعل --

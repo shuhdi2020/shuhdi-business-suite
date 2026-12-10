@@ -32,7 +32,7 @@ from .theme import has_perm, load_permissions, toolbar_icon, developer_credit, m
 from . import dashboard, pos, purchases, inventory, parties, counts, cashbox, reports, users, settings, assets, employees  # noqa: F401
 from .dashboard import DashboardPage
 from .pos import POSWindow, ReturnWindow
-from .purchases import PurchasesPage
+from .purchases import PurchasesWindow
 from .inventory import InventoryPage
 from .parties import PartiesPage
 from .counts import CountsWidget
@@ -301,11 +301,11 @@ def clock_text(now=None):
 
 
 # (العنوان، مفتاح الصلاحية، صنف الصفحة)
-# نقطة البيع ليست صفحة في المكدس: نافذة مستقلة تملأ الشاشة وحدها
-# (أمر شُهدي 2026-12-10) — تُفتح من القائمة الجانبية والقوائم والاختصارات.
+# نقطة البيع والمشتريات ليستا صفحتين في المكدس: نافذتان مستقلتان
+# تملآن الشاشة وحدهما (أمر شُهدي 2026-12-10) — تُفتحان من القائمة
+# الجانبية والقوائم والاختصارات.
 PAGES = [
     ("الشاشة الرئيسية", "", DashboardPage),
-    ("المشتريات", "purchases.view", PurchasesPage),
     ("بطاقة صنف", "inventory.view", InventoryPage),
     ("بطاقة عميل", "parties.view", PartiesPage),
     ("الجرد", "counts.view", CountsWidget),
@@ -346,6 +346,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.con, self.user = con, user
         self._pos_window = None   # نافذة البيع المستقلة (تُبنى عند أول فتح)
+        self._purchases_window = None  # نافذة المشتريات المستقلة (تُبنى عند أول فتح)
         self._ret_window = None   # نافذة الترجيع المستقلة من القائمة العلوية
         load_permissions(con, user)
         self.setWindowTitle(f"{APP_NAME_AR} — نظام التجارة والمحاسبة")
@@ -444,7 +445,9 @@ class MainWindow(QMainWindow):
         act = QAction("نقطة بيع", self)
         act.triggered.connect(self.open_pos_window)
         m.addAction(act)
-        nav_action(m, "المشتريات", "المشتريات")
+        act = QAction("المشتريات", self)
+        act.triggered.connect(self.open_purchases_window)
+        m.addAction(act)
         act = QAction("المرتجعات (نقطة ترجيع)", self)
         act.triggered.connect(self._open_returns)
         m.addAction(act)
@@ -524,7 +527,7 @@ class MainWindow(QMainWindow):
         keys = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6",
                 "Alt+7", "Alt+8", "Alt+9", "Alt+0", "Alt+U", "Alt+E"]
         self._page_shortcuts = {}
-        order = ["الشاشة الرئيسية", "نقطة بيع"] + [t for t in self._order
+        order = ["الشاشة الرئيسية", "نقطة بيع", "المشتريات"] + [t for t in self._order
                                                    if t != "الشاشة الرئيسية"]
         for idx, title in enumerate(order):
             if idx >= len(keys):
@@ -534,6 +537,8 @@ class MainWindow(QMainWindow):
             sc = QShortcut(QKeySequence(key), self)
             if title == "نقطة بيع":
                 sc.activated.connect(self.open_pos_window)
+            elif title == "المشتريات":
+                sc.activated.connect(self.open_purchases_window)
             else:
                 sc.activated.connect(lambda t=title: self.show_page(t))
 
@@ -578,11 +583,12 @@ class MainWindow(QMainWindow):
         self._nav_map = []          # صف القائمة -> فهرس الصفحة في _order (None للعنوان)
         self._nav_row_for_page = {}  # فهرس الصفحة -> صف القائمة
         for header, items in _NAV_GROUPS:
-            # نقطة البيع نافذة مستقلة لا صفحة: تظهر في القائمة إن كان للمستخدم
-            # صلاحية البيع، وتُفتح بلا تبديل صفحة.
+            # نقطة البيع والمشتريات نافذتان مستقلتان لا صفحتان: تظهران في
+            # القائمة إن كان للمستخدم الصلاحية، وتُفتحان بلا تبديل صفحة.
             visible = [(label, title, kind) for label, title, kind in items
                        if title in self.pages
-                       or (title == "نقطة بيع" and has_perm(self.user, "sales.view"))]
+                       or (title == "نقطة بيع" and has_perm(self.user, "sales.view"))
+                       or (title == "المشتريات" and has_perm(self.user, "purchases.view"))]
             if not visible:
                 continue
             hdr = QListWidgetItem(header)
@@ -602,7 +608,9 @@ class MainWindow(QMainWindow):
                     item.setToolTip(f"{label} — {sc}")
                 nav.addItem(item)
                 if title == "نقطة بيع":
-                    self._nav_map.append(-1)  # -1 = نافذة مستقلة لا صفحة
+                    self._nav_map.append(-1)  # -1 = نافذة بيع مستقلة
+                elif title == "المشتريات":
+                    self._nav_map.append(-2)  # -2 = نافذة مشتريات مستقلة
                 else:
                     self._nav_map.append(self._order.index(title))
                     self._nav_row_for_page[self._order.index(title)] = nav.count() - 1
@@ -632,6 +640,14 @@ class MainWindow(QMainWindow):
         if page_idx == -1:
             # عنصر نافذة مستقلة (نقطة بيع): افتحها وأعد تمييز الصفحة الحالية
             self.open_pos_window()
+            self._nav_list.blockSignals(True)
+            self._nav_list.setCurrentRow(
+                self._nav_row_for_page.get(self.stack.currentIndex(), 0))
+            self._nav_list.blockSignals(False)
+            return
+        if page_idx == -2:
+            # عنصر نافذة مستقلة (المشتريات): افتحها وأعد تمييز الصفحة الحالية
+            self.open_purchases_window()
             self._nav_list.blockSignals(True)
             self._nav_list.setCurrentRow(
                 self._nav_row_for_page.get(self.stack.currentIndex(), 0))
@@ -669,6 +685,13 @@ class MainWindow(QMainWindow):
             self._pos_window = POSWindow(self.con, self.user, return_to=self)
         self._pos_window.show_standalone()
 
+    def open_purchases_window(self):
+        """المشتريات نافذة مستقلة مملوءة الشاشة — نفس نافذة البيع؛ نافذة
+        واحدة تُعاد استخدامها."""
+        if self._purchases_window is None:
+            self._purchases_window = PurchasesWindow(self.con, self.user, return_to=self)
+        self._purchases_window.show_standalone()
+
     def _open_returns(self):
         """نقطة ترجيع نافذة مستقلة — تُفتح من القائمة العلوية وتعود إليها."""
         if self._ret_window is None:
@@ -677,7 +700,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         # خروج التطبيق كاملاً: أغلق النوافذ المستقلة إغلاقاً حقيقياً معه
-        for w in (getattr(self, "_pos_window", None), getattr(self, "_ret_window", None)):
+        for w in (getattr(self, "_pos_window", None), getattr(self, "_purchases_window", None),
+                  getattr(self, "_ret_window", None)):
             if w is not None:
                 w.force_close()
         super().closeEvent(event)
