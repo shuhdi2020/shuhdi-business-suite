@@ -459,10 +459,60 @@ def close_shift(con, shift_id, actual_cash, user_id=None):
     cb = con.execute("SELECT balance FROM cashboxes WHERE id=?", (sh["cashbox_id"],)).fetchone()
     expected = round(cb["balance"], 3) if cb else round(sh["expected_cash"] or 0, 3)
     diff = round(actual_cash - expected, 3)
-    con.execute("UPDATE shifts SET closed_at=datetime('now'), expected_cash=?, actual_cash=?, diff=?, status='closed' WHERE id=?",
+    con.execute("UPDATE shifts SET closed_at=datetime('now','localtime'), expected_cash=?, actual_cash=?, diff=?, status='closed' WHERE id=?",
                 (expected, round(actual_cash, 3), diff, shift_id))
     audit(con, user_id, "close", "shifts", shift_id, f"متوقع {expected} فعلي {actual_cash} فرق {diff}")
     con.commit(); return diff
+
+def close_day(con, cashbox_id, actual_cash, user_id=None):
+    """تسكير اليوم — زر واحد للدكان الصغير: مطابقة نقدية + تسوية الفرق + إيداع النقد وتصفير الصندوق.
+    - إن لم تكن هناك وردية مفتوحة للصندوق، تُفتح وردية وتُغلق فوراً (الوردية سجل المطابقة).
+    - الفرق = الفعلي − المتوقع: فائض يُقيَّد إيراد تسوية، وعجز يُقيَّد مصروف تسوية، بقيد متوازن.
+    - ثم يُودَع النقد الفعلي كاملاً (حركة خارجة «تسكير اليوم») فيصفّر رصيد الصندوق لليوم التالي.
+    - إن كان الرصيد صفراً ولا حركات نقدية اليوم، يُرفض («اليوم مسكّر أصلاً»).
+    Returns: {expected, actual, diff, deposited, shift_id, cash_in, cash_out}."""
+    if actual_cash is None or actual_cash < 0:
+        raise ValueError("النقد الفعلي غير صحيح")
+    actual_cash = round(actual_cash, 3)
+    cb = con.execute("SELECT balance FROM cashboxes WHERE id=?", (cashbox_id,)).fetchone()
+    if not cb: raise ValueError("الصندوق غير موجود")
+    expected = round(cb["balance"], 3)
+    today = _local_date()
+    summ = cashbox_summary(con, today, today)
+    # لا تسكير بلا شيء: إما لم يُسكَّر اليوم ولا توجد حركات ولا رصيد،
+    # أو سُكِّر اليوم فعلاً ولم تأتِ حركات نقدية بعده.
+    last_close = con.execute(
+        "SELECT MAX(id) m FROM cash_movements WHERE cashbox_id=? AND kind='day_close' AND date(date)=?",
+        (cashbox_id, today)).fetchone()["m"]
+    if last_close is not None:
+        later = con.execute(
+            "SELECT COUNT(*) c FROM cash_movements WHERE cashbox_id=? AND id>? AND date(date)=?",
+            (cashbox_id, last_close, today)).fetchone()["c"]
+        if later == 0:
+            raise ValueError("اليوم مسكّر أصلاً — لا توجد حركات نقدية بعد آخر تسكير")
+    elif expected == 0 and summ["cash_in"] == 0 and summ["cash_out"] == 0:
+        raise ValueError("اليوم مسكّر أصلاً — لا توجد حركات نقدية")
+    open_row = con.execute(
+        "SELECT * FROM shifts WHERE cashbox_id=? AND status='open' ORDER BY id DESC LIMIT 1",
+        (cashbox_id,)).fetchone()
+    shift_id = open_row["id"] if open_row else open_shift(con, cashbox_id, user_id)
+    diff = close_shift(con, shift_id, actual_cash, user_id)
+    if diff > 0:
+        add_revenue(con, "تسوية فائض تسكير اليوم", diff, "أخرى", cashbox_id, user_id,
+                    note=f"وردية {shift_id}")
+    elif diff < 0:
+        add_expense(con, "تسوية عجز تسكير اليوم", -diff, "تشغيلية", cashbox_id, user_id,
+                    note=f"وردية {shift_id}")
+    deposited = 0
+    if actual_cash > 0:
+        _cashbox(con, cashbox_id, actual_cash, "out", "day_close", shift_id, user_id)
+        audit(con, user_id, "close", "shifts", shift_id,
+              f"تسكير اليوم: إيداع {actual_cash} وتصفير الصندوق")
+        con.commit()
+        deposited = actual_cash
+    return {"expected": expected, "actual": actual_cash, "diff": diff,
+            "deposited": deposited, "shift_id": shift_id,
+            "cash_in": summ["cash_in"], "cash_out": summ["cash_out"]}
 
 def create_inventory_count(con, kind, product_ids, user_id=None):
     """إنشاء جرد بتاريخ قطع: الكمية الدفترية تُجمّد وقت الإنشاء ولا تُعدَّل الأرصدة إلا بعد الاعتماد."""

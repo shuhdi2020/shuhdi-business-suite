@@ -137,6 +137,7 @@ CASH_MOVE_KIND_NAMES = {
     "sale": "مبيعات", "purchase": "مشتريات", "sale_return": "مرتجع بيع",
     "purchase_return": "مرتجع شراء", "payment": "دفعة", "voucher": "سند",
     "expense": "مصروف", "revenue": "إيراد", "transfer": "تحويل",
+    "day_close": "تسكير اليوم",
 }
 
 

@@ -51,12 +51,12 @@ try:
     from ..config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, cash_move_kind_name
     from ..database import init_db, get_setting
     from ..services import (create_voucher, add_expense, add_revenue,
-                            transfer_cashbox, cashbox_summary, open_shift, close_shift)
+                            transfer_cashbox, cashbox_summary, open_shift, close_shift, close_day)
 except ImportError:
     from app.config import COLORS, BASE_CURRENCY, currency_decimals, currency_short, cash_move_kind_name
     from app.database import init_db, get_setting
     from app.services import (create_voucher, add_expense, add_revenue,
-                              transfer_cashbox, cashbox_summary, open_shift, close_shift)
+                              transfer_cashbox, cashbox_summary, open_shift, close_shift, close_day)
 
 
 def _cur(con):
@@ -103,6 +103,77 @@ class _MoneyDialog(QDialog):
         form.addWidget(buttons)
         # Enter: المبلغ → البيان → الملاحظة → تأكيد — بلا فأرة
         chain_enter([self.amount, self.party, self.note], final=self.accept)
+
+
+class DayCloseDialog(QDialog):
+    """حوار تسكير اليوم: ملخص اليوم + العد الفعلي + الفرق لحظياً + زر واحد.
+    لا يغيّر شيئاً بنفسه — التنفيذ كله في services.close_day عند التأكيد."""
+
+    def __init__(self, con, cashbox_id, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("تسكير اليوم")
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.setMinimumWidth(420)
+        self.con, self.cashbox_id = con, cashbox_id
+        cur = _cur(con)
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        summ = cashbox_summary(con, today, today)
+        bal = con.execute("SELECT balance FROM cashboxes WHERE id=?", (cashbox_id,)).fetchone()
+        self.expected = round((bal["balance"] if bal else 0) or 0, 3)
+        self.cash_in, self.cash_out = summ["cash_in"], summ["cash_out"]
+        net = round(summ["cash_in"] - summ["cash_out"], 3)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+        form = QFormLayout()
+        def _row(label, text, color=None, bold=False):
+            lab = QLabel(text)
+            lab.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            if color or bold:
+                lab.setStyleSheet(f"color: {color or COLORS['navy']};"
+                                  f"{' font-weight: bold;' if bold else ''}")
+            form.addRow(label + ":", lab)
+            return lab
+        _row("مقبوضات اليوم", _fmt(self.cash_in, cur), COLORS["green"])
+        _row("صادر اليوم", _fmt(self.cash_out, cur), COLORS["red"])
+        _row("صافي اليوم", _fmt(net, cur), COLORS["green"] if net >= 0 else COLORS["red"])
+        self.expected_lab = _row("الرصيد المتوقع في الدرج", _fmt(self.expected, cur),
+                                 COLORS["navy"], bold=True)
+        self.actual = QDoubleSpinBox()
+        self.actual.setRange(0, 10 ** 9)
+        self.actual.setDecimals(currency_decimals(cur))
+        self.actual.setValue(self.expected)
+        form.addRow("النقد الفعلي الذي تم عدّه:", self.actual)
+        self.diff_lab = QLabel()
+        self.diff_lab.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        form.addRow("الفرق:", self.diff_lab)
+        lay.addLayout(form)
+        self.actual.valueChanged.connect(self._refresh_diff)
+        self._refresh_diff()
+        brow = QHBoxLayout()
+        btn = QPushButton("تسكير اليوم")
+        btn.setObjectName("gold")
+        btn.clicked.connect(self.accept)
+        brow.addWidget(btn)
+        b_cancel = QPushButton("إلغاء")
+        b_cancel.setObjectName("ghost")
+        b_cancel.clicked.connect(self.reject)
+        brow.addWidget(b_cancel)
+        lay.addLayout(brow)
+        chain_enter([self.actual], final=self.accept)
+
+    def _refresh_diff(self):
+        diff = round(self.actual.value() - self.expected, 3)
+        cur = _cur(self.con)
+        if diff == 0:
+            self.diff_lab.setText("مطابق — لا يوجد فرق")
+            self.diff_lab.setStyleSheet(f"color: {COLORS['green']}; font-weight: bold;")
+        elif diff > 0:
+            self.diff_lab.setText(f"فائض: {_fmt(diff, cur)}")
+            self.diff_lab.setStyleSheet(f"color: {COLORS['green']}; font-weight: bold;")
+        else:
+            self.diff_lab.setText(f"عجز: {_fmt(abs(diff), cur)}")
+            self.diff_lab.setStyleSheet(f"color: {COLORS['red']}; font-weight: bold;")
 
 
 class CashboxWidget(QWidget):
@@ -199,6 +270,10 @@ class CashboxWidget(QWidget):
         tab3 = QWidget()
         l3 = QVBoxLayout(tab3)
         bar3 = QHBoxLayout()
+        self.close_day_btn = QPushButton("تسكير اليوم")
+        self.close_day_btn.setObjectName("gold")
+        self.close_day_btn.clicked.connect(self._on_close_day)
+        bar3.addWidget(self.close_day_btn)
         self.open_shift_btn = QPushButton("فتح وردية")
         self.open_shift_btn.clicked.connect(self._on_open_shift)
         bar3.addWidget(self.open_shift_btn)
@@ -395,6 +470,52 @@ class CashboxWidget(QWidget):
         except Exception as exc:  # noqa: BLE001
             msg_error(self, "خطأ", f"تعذّر التحويل: {exc}")
             return
+        self.refresh()
+
+    def _on_close_day(self):
+        """تسكير اليوم — زر واحد: مطابقة + تسوية الفرق + إيداع النقد وتصفير الصندوق."""
+        if not self._need_perm("cash.shift"):
+            return
+        cb_id = self._selected_cashbox_id()
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        summ = cashbox_summary(self.con, today, today)
+        bal = self.con.execute("SELECT balance FROM cashboxes WHERE id=?", (cb_id,)).fetchone()
+        last_close = self.con.execute(
+            "SELECT MAX(id) m FROM cash_movements WHERE cashbox_id=? AND kind='day_close' AND date(date)=?",
+            (cb_id, today)).fetchone()["m"]
+        already = False
+        if last_close is not None:
+            later = self.con.execute(
+                "SELECT COUNT(*) c FROM cash_movements WHERE cashbox_id=? AND id>? AND date(date)=?",
+                (cb_id, last_close, today)).fetchone()["c"]
+            already = later == 0
+        elif (bal["balance"] or 0) == 0 and summ["cash_in"] == 0 and summ["cash_out"] == 0:
+            already = True
+        if already:
+            msg_info(self, "تسكير اليوم", "اليوم مسكّر أصلاً — لا توجد حركات نقدية.")
+            return
+        dlg = DayCloseDialog(self.con, cb_id, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        try:
+            res = close_day(self.con, cb_id, dlg.actual.value(), self._uid())
+        except Exception as exc:  # noqa: BLE001
+            msg_error(self, "خطأ", f"تعذّر تسكير اليوم: {exc}")
+            return
+        cur = _cur(self.con)
+        deposited = _fmt(res["deposited"], cur)
+        if res["diff"] == 0:
+            msg_info(self, "تسكير اليوم",
+                     f"تم التسكير — مطابق تماماً. تم إيداع {deposited} وتصفير الصندوق.")
+        elif res["diff"] > 0:
+            msg_warn(self, "تسكير اليوم",
+                     f"تم التسكير — فائض {_fmt(res['diff'], cur)} قُيّد تسوية. "
+                     f"تم إيداع {deposited} وتصفير الصندوق.")
+        else:
+            msg_warn(self, "تسكير اليوم",
+                     f"تم التسكير — عجز {_fmt(abs(res['diff']), cur)} قُيّد تسوية. "
+                     f"تم إيداع {deposited} وتصفير الصندوق.")
         self.refresh()
 
     def _on_open_shift(self):

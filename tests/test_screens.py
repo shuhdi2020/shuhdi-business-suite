@@ -1192,6 +1192,43 @@ class ScreensSmokeTestCase(unittest.TestCase):
         self.assertEqual(row["reorder_level"], 3)
         dlg.close()
 
+    # -- 18ج. تسكير اليوم: زر واحد + ملخص اليوم + فرق لحظي + تصفير الصندوق --
+    def test_day_close_dialog_matches_and_zeroes(self):
+        from app.ui.cashbox import CashboxWidget, DayCloseDialog
+        from app.services import close_day
+        # بيع نقدي 300 اليوم: المتوقع = رصيد الصندوق بعد البيع.
+        s.create_sale(self.con, None, [(self.pid, 2, 150)], paid=300)
+        expected = self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0]
+        page = CashboxWidget(self.con, dict(ADMIN))
+        page.show()
+        self.app.processEvents()
+        self.assertEqual(page.close_day_btn.text(), "تسكير اليوم")
+        dlg = DayCloseDialog(self.con, 1, page)
+        dlg.show()
+        self.app.processEvents()
+        self.assertEqual(dlg.expected, expected)
+        self.assertEqual(dlg.cash_in, 300)
+        self.assertEqual(dlg.cash_out, 0)
+        # الفرق لحظي: مطابق افتراضياً، فائض وعجز مع التغيير.
+        self.assertIn("مطابق", dlg.diff_lab.text())
+        dlg.actual.setValue(expected + 50)
+        self.assertIn("فائض", dlg.diff_lab.text())
+        self.assertIn("50", dlg.diff_lab.text())
+        dlg.actual.setValue(expected - 50)
+        self.assertIn("عجز", dlg.diff_lab.text())
+        dlg.actual.setValue(expected)
+        self.assertIn("مطابق", dlg.diff_lab.text())
+        # الحقول ظاهرة كاملة بلا قص.
+        self.assertTrue(dlg.actual.isVisibleTo(dlg))
+        self.assertTrue(dlg.diff_lab.isVisibleTo(dlg))
+        # التسكير يصفّر الصندوق.
+        res = close_day(self.con, 1, dlg.actual.value(), 1)
+        self.assertEqual(res["diff"], 0)
+        self.assertEqual(res["deposited"], expected)
+        self.assertEqual(self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0], 0)
+        dlg.close()
+        page.close()
+
     # -- 18د. الطباعة: حوار إعداد الصفحة عربي بالكامل --
     def test_page_setup_dialog_is_fully_arabic(self):
         from PySide6.QtCore import QTimer

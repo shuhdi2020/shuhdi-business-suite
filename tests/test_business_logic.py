@@ -604,6 +604,71 @@ class CashboxTestCase(unittest.TestCase):
         mv_date = self.con.execute("SELECT date FROM cash_movements").fetchone()[0]
         self.assertTrue(mv_date.startswith(today))
 
+    def test_close_day_exact_match_zeroes_cashbox(self):
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        res = s.close_day(self.con, 1, 1300)  # 1000 افتتاحي + 300 بيع
+        self.assertEqual(res["expected"], 1300)
+        self.assertEqual(res["diff"], 0)
+        self.assertEqual(res["deposited"], 1300)
+        self.assertEqual(self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0], 0)
+        mv = self.con.execute("SELECT kind, direction, amount FROM cash_movements WHERE kind='day_close'").fetchone()
+        self.assertEqual((mv["direction"], mv["amount"]), ("out", 1300))
+        sh = self.con.execute("SELECT status, diff FROM shifts WHERE id=?", (res["shift_id"],)).fetchone()
+        self.assertEqual((sh["status"], sh["diff"]), ("closed", 0))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) c FROM revenues").fetchone()["c"], 0)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) c FROM expenses").fetchone()["c"], 0)
+
+    def test_close_day_surplus_records_revenue_settlement(self):
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        res = s.close_day(self.con, 1, 1350)  # فائض 50
+        self.assertEqual(res["diff"], 50)
+        self.assertEqual(res["deposited"], 1350)
+        self.assertEqual(self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0], 0)
+        rev = self.con.execute("SELECT title, amount FROM revenues").fetchone()
+        self.assertEqual(rev["title"], "تسوية فائض تسكير اليوم")
+        self.assertEqual(rev["amount"], 50)
+
+    def test_close_day_shortage_records_expense_settlement(self):
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        res = s.close_day(self.con, 1, 1250)  # عجز 50
+        self.assertEqual(res["diff"], -50)
+        self.assertEqual(res["deposited"], 1250)
+        self.assertEqual(self.con.execute("SELECT balance FROM cashboxes WHERE id=1").fetchone()[0], 0)
+        exp = self.con.execute("SELECT title, amount FROM expenses").fetchone()
+        self.assertEqual(exp["title"], "تسوية عجز تسكير اليوم")
+        self.assertEqual(exp["amount"], 50)
+
+    def test_close_day_twice_without_new_moves_is_blocked(self):
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        s.close_day(self.con, 1, 1300)
+        with self.assertRaises(ValueError):
+            s.close_day(self.con, 1, 0)
+        # وبحركات جديدة بعد التسكير، التسكير الثاني مسموح
+        s.create_sale(self.con, None, [(pid, 1, 150)], paid=150)
+        res = s.close_day(self.con, 1, 150)
+        self.assertEqual(res["diff"], 0)
+
+    def test_close_day_opens_shift_when_none_open(self):
+        pid = self._product(qty=10, purchase_price=100, sale_price=150)
+        s.create_sale(self.con, None, [(pid, 2, 150)], paid=300)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) c FROM shifts").fetchone()["c"], 0)
+        s.close_day(self.con, 1, 1300)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) c FROM shifts").fetchone()["c"], 1)
+
+    def test_close_shift_closed_at_is_local_date(self):
+        """انحدار: closed_at كان datetime('now') بتوقيت UTC فيُسجَّل إغلاق
+        ما بعد منتصف الليل بتاريخ أمس — نفس فئة خطأ تواريخ البيع."""
+        from datetime import date as _date
+        today = _date.today().isoformat()
+        sid = s.open_shift(self.con, 1)
+        s.close_shift(self.con, sid, 1000)
+        closed = self.con.execute("SELECT closed_at FROM shifts WHERE id=?", (sid,)).fetchone()[0]
+        self.assertTrue(closed.startswith(today))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
